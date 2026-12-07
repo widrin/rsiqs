@@ -72,7 +72,7 @@ uv run pytest
 | RSIQS_premarket_final | 工作日 09:25 | `jobs.premarket_final` | 等竞价数据落定（09:25:15）后规则过滤 + 轻量确认，09:28 前推送；09:35 之后视为过时跳过 |
 | RSIQS_monitor | 工作日 09:30 起，每 2 分钟重复 5 小时 30 分 | `jobs.monitor` | 常驻，检查 `h:active` 持仓，触发止损/止盈/炸板即推送，15:00 退出 |
 | RSIQS_midday | 工作日 11:35 | `jobs.midday` | 午盘简报：h:active 持仓盘中状态 + 早盘候选回到买入区间的观察项；不改早盘推荐、不成交 |
-| RSIQS_settle | 工作日 15:35 起，每 20 分钟重试至 18:30 | `jobs.settle` | 拉日线结算模拟单、更新净值（当日日线 15:10 后才算可用；失败可补跑） |
+| RSIQS_settle | 工作日 17:00 起，每 20 分钟重试至 18:30 | `jobs.settle` | 拉日线结算模拟单、更新净值（东财全市场日线约 17:00 才补齐；失败可补跑） |
 | RSIQS_review | 工作日 16:05 起，每 20 分钟重试至 18:40 | `jobs.review` | LLM 复盘当日推荐与实际走势、更新 playbook、推送日报，并回补漏掉的日子 |
 | RSIQS_research | 周六 10:00 | `jobs.research` | 提出策略变体、回测评估，合格者进影子盘；随后做每周复盘：按当前行情比较各策略表现，满足条件时自动切换现任与影子盘（错过即跳过） |
 | RSIQS_doctor | 每天 07:30 | `jobs.doctor` | 体检 + 已知故障自动修复 + 未修复异常诊断 |

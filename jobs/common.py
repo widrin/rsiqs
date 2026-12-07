@@ -201,5 +201,6 @@ def context():
     cache = BarCache(db_path, client)
     notifier = (WeCom(settings.wecom_webhook_url, log_dir=settings.root / "logs")
                 if settings.wecom_webhook_url else NullNotifier())
+    client.notifier = notifier  # 东财限流熔断超过 1 天时由 client 主动推送告警
     calendar = load_calendar(store, client)
     return settings, store, client, cache, calendar, notifier

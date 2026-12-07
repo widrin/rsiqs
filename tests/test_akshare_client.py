@@ -148,7 +148,9 @@ def test_em_success_clears_persisted_failure_count(monkeypatch, tmp_path, no_sle
         "日期": ["2026-01-06"], "股票代码": ["600000"], "开盘": [10.1], "收盘": [10.3],
         "最高": [10.5], "最低": [10.0], "成交量": [1200], "成交额": [1.2e6], "振幅": [1.0]}))
     AkClient(wait=0, ban_path=ban).daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
-    assert json.loads(ban.read_text(encoding="utf-8")) == {"until": 0.0, "fails": 0}
+    state = json.loads(ban.read_text(encoding="utf-8"))
+    assert state["until"] == 0.0 and state["fails"] == 0
+    assert state["bans"] == 0 and state["notified_until"] == 0.0  # 成功同时清零累计熔断次数与已通知标记
 
 
 def test_daily_bars_breaker_skips_em_until_cooldown_ends(monkeypatch, no_sleep):
@@ -173,6 +175,56 @@ def test_daily_bars_breaker_skips_em_until_cooldown_ends(monkeypatch, no_sleep):
         stock_zh_a_daily=lambda **kw: pytest.fail("should use EM again"))
     c.daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
     assert c._em_fail_streak == 0  # 一次成功即清零计数
+
+
+def test_em_cooldown_doubles_each_ban_and_notifies_after_a_day(monkeypatch, no_sleep):
+    """连续熔断的冷却按 30 分钟、1 小时、2 小时……翻倍，直到一次成功才清零；冷却超过 1 天时推送一次告警。"""
+    now = [1000.0]
+    monkeypatch.setattr(akc.time, "time", lambda: now[0])
+
+    def em_fail(**kw):
+        raise ConnectionError("rate limited")
+
+    fake_ak(monkeypatch, stock_zh_a_hist=em_fail, stock_zh_a_daily=lambda **kw: SINA_RAW)
+    c = AkClient(wait=0)
+    sent = []
+    c.notifier = SimpleNamespace(send_text=lambda text: sent.append(text) or True)
+
+    cooldowns = []
+    for _ in range(7):
+        c._em_fail_streak = 0
+        c._em_skip_until = now[0] - 1  # 冷却刚结束就重试、东财仍被限流：算同一波，继续翻倍
+        c.daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
+        cooldowns.append(c._em_skip_until - now[0])
+
+    assert cooldowns == [1800.0 * 2 ** i for i in range(7)]  # 30 分钟 → 32 小时
+    assert len(sent) == 1  # 只有第 7 次（32 小时）超过 1 天才推送
+    assert "第 7 次" in sent[0]
+
+    fake_ak(monkeypatch, stock_zh_a_hist=lambda **kw: pd.DataFrame({
+        "日期": ["2026-01-06"], "股票代码": ["600000"], "开盘": [10.1], "收盘": [10.3],
+        "最高": [10.5], "最低": [10.0], "成交量": [1200], "成交额": [1.2e6], "振幅": [1.0]}))
+    c._em_skip_until = 0.0
+    c.daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
+    assert c._em_ban_count == 0  # 恢复后累计熔断次数清零，下次再从 30 分钟起算
+
+
+def test_em_ban_count_resets_after_a_long_idle_gap(monkeypatch, no_sleep):
+    """冷却结束很久之后（如收盘到次日）才再次失败：视为新一轮，从 30 分钟起算，不继承跨夜残留。"""
+    now = [100000.0]
+    monkeypatch.setattr(akc.time, "time", lambda: now[0])
+
+    def em_fail(**kw):
+        raise ConnectionError("rate limited")
+
+    fake_ak(monkeypatch, stock_zh_a_hist=em_fail, stock_zh_a_daily=lambda **kw: SINA_RAW)
+    c = AkClient(wait=0)
+    c._em_fail_streak = 12
+    c._em_ban_count = 5
+    c._em_skip_until = now[0] - 7200  # 上一轮冷却 2 小时前就结束了，之后没有任何请求
+    c.daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
+    assert c._em_ban_count == 1  # 不继承 5，重新从第一次熔断算
+    assert c._em_skip_until - now[0] == akc.EM_COOLDOWN_BASE  # 冷却回到 30 分钟
 
 
 def test_raw_bars_unadjusted_with_reference_prev_close(monkeypatch):

@@ -152,7 +152,7 @@ def recommendation_status(d: date, store: Store, rows: dict, held: set[str],
                 item["why"] = f"开盘价在买入区间，但账户现金 {cash:.0f} 元，连 1 手都买不起，撮合不会成交"
             else:
                 item["pending"] = True
-                item["why"] = f"开盘价在买入区间，15:35 结算时才会按开盘价成交（尚未成交）"
+                item["why"] = f"开盘价在买入区间，17:00 结算时才会按开盘价成交（尚未成交）"
         out.append(item)
     return out
 

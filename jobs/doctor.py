@@ -45,8 +45,15 @@ DIAGNOSIS_SYSTEM = """你是 A 股量化模拟交易系统的运维诊断员。�
 已知系统弱点：东财 push2 限流（反复请求会延长封禁）；新浪缺 CDR（如 689009）数据；engine/ 完整性校验失败会让
 research 空转（exit 0 但无产出）；多个计划任务并发写同一个 SQLite（有 30s busy 兜底）。
 
-请结合这些背景输出：最可能的根因假设（写明依据），以及给维护者的具体修复步骤。不要建议系统自动修改代码；
-所有改动必须由人执行。"""
+请结合这些背景给出最可能的根因假设（写明依据）和给维护者的具体修复步骤。不要建议系统自动修改代码；
+所有改动必须由人执行。
+
+# 输出
+只输出一个 JSON 对象，不要 markdown 围栏、不要额外解释，包含且仅包含以下 4 个字段（值用中文）：
+- summary：一句话概括最可能的根因
+- root_cause：根因假设与依据
+- suggested_fix：给维护者的具体修复步骤
+- severity：只能是 "info"、"warn"、"critical" 之一——info=观察项、可忽略；warn=需关注但不紧急（如个别数据缺口、单次任务失败）；critical=核心链路中断（数据源整体不可用、结算连续失败、完整性校验失败导致研究空转）"""
 
 
 def failed_jobs(store, days: int = LOOKBACK_DAYS, today: date | None = None) -> list[str]:

@@ -19,7 +19,7 @@ def test_every_task_points_to_existing_job_module():
 
 def test_schedule_times_and_triggers():
     ps1 = read("install_tasks.ps1")
-    for t in ("08:30", "08:35", "09:25", "09:30", "15:35", "16:05", "07:30", "10:00"):
+    for t in ("08:30", "08:35", "09:25", "09:30", "17:00", "16:05", "07:30", "10:00"):
         assert f'"{t}"' in ps1, t
     assert '(New-WeekdayTrigger "09:25") (New-JobAction "premarket_final")' in ps1
     assert "-AtStartup" in ps1 and "Saturday" in ps1 and "StartWhenAvailable:$Available" in ps1
@@ -28,7 +28,7 @@ def test_schedule_times_and_triggers():
 def test_monitor_settle_review_retry_and_start_when_available():
     ps1 = read("install_tasks.ps1")
     assert '(New-RetryTrigger "09:30" 2 330)  (New-JobAction "monitor")' in ps1
-    assert '(New-RetryTrigger "15:35" 20 175) (New-JobAction "settle")' in ps1
+    assert '(New-RetryTrigger "17:00" 20 90)  (New-JobAction "settle")' in ps1
     assert '(New-RetryTrigger "16:05" 20 155) (New-JobAction "review")' in ps1
     assert "-RepetitionInterval (New-TimeSpan -Minutes $EveryMin)" in ps1
     assert "$r.StopAtDurationEnd = $false" in ps1  # 重复窗口结束时不终止还在跑的实例

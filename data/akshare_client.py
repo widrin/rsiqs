@@ -39,9 +39,14 @@ BID_ASK_COLS = {"今开": "open", "昨收": "prev_close", "最新": "last", "涨
                 "金额": "amount", "最高": "high"}
 SOCKET_TIMEOUT = 30.0  # 兜底：akshare 多数接口内部用不带 timeout 的 requests.get，连接卡住时会无限阻塞
 CONNECT_TIMEOUT = 5.0
-# 东财日线熔断：连续失败这么多次后冷却一段时间不再请求东财（反复打限流中的接口会延长封禁），日线直走新浪
+# 东财日线熔断：连续失败这么多次后冷却一段时间不再请求东财（反复打限流中的接口会延长封禁），日线直走新浪。
+# 冷却期按累计熔断次数指数退避：第一次 30 分钟、第二次 1 小时、第三次 2 小时……直到一次成功才清零；
+# 冷却期超过 1 天说明限流迟迟不恢复，推送告警让用户知道备用源在硬扛。
 EM_FAIL_LIMIT = 3
-EM_COOLDOWN = 1800.0
+EM_COOLDOWN_BASE = 1800.0     # 首次熔断的冷却时长（30 分钟）
+EM_COOLDOWN_NOTIFY = 86400.0  # 冷却期超过这个时长（1 天）时推送通知
+EM_COOLDOWN_MAX_SHIFT = 20    # 退避最多翻这么多倍（2^20 秒约 12 天），避免长期限流时指数溢出
+EM_BAN_RESET_GRACE = 1800.0   # 上一轮冷却截止后再过这么久仍没有成功请求（如收盘到次日开盘），视为新一轮限流
 EM_MIN_INTERVAL = 1.0  # 东财请求最小间隔（秒）：实测 >5 次/秒、1 分钟 >200 次会触发风控
 EM_JITTER = 0.3        # 间隔上的随机抖动上限（秒），避免多个任务/进程的请求节拍对齐
 RAW_PREV_BUFFER = 7  # 新浪不复权回退时向前多取的自然日数：保证增量窗口也有前一根收盘来推算参考昨收
@@ -170,9 +175,12 @@ class AkClient:
         self.min_interval = min_interval
         self.jitter = jitter
         self.ban_path = Path(ban_path) if ban_path is not None else None
+        self.notifier = None  # 冷却期超过 1 天时用它推送告警；由 common.context 注入，不注入就不推送
         self._em_last = 0.0
         self._em_fail_streak = 0
         self._em_skip_until = 0.0
+        self._em_ban_count = 0       # 累计熔断次数：决定本次冷却翻几倍，一次成功即清零
+        self._em_notified_until = 0.0  # 已推送告警对应的冷却截止时刻，用于跨进程去重
         self._read_ban_state()
         _install_requests_default_timeout()
         _install_sw_ssl_bypass()
@@ -207,6 +215,8 @@ class AkClient:
             data = json.loads(self.ban_path.read_text(encoding="utf-8"))
             self._em_skip_until = float(data.get("until", 0.0))
             self._em_fail_streak = int(data.get("fails", 0))
+            self._em_ban_count = int(data.get("bans", 0))
+            self._em_notified_until = float(data.get("notified_until", 0.0))
         except (OSError, ValueError, TypeError):
             pass
 
@@ -216,7 +226,9 @@ class AkClient:
         try:
             self.ban_path.parent.mkdir(parents=True, exist_ok=True)
             self.ban_path.write_text(json.dumps({"until": self._em_skip_until,
-                                                 "fails": self._em_fail_streak}),
+                                                 "fails": self._em_fail_streak,
+                                                 "bans": self._em_ban_count,
+                                                 "notified_until": self._em_notified_until}),
                                      encoding="utf-8")
         except OSError as e:
             log.warning("东财熔断状态写入失败(%s): %s", self.ban_path, e)
@@ -228,20 +240,50 @@ class AkClient:
         return time.time() >= self._em_skip_until
 
     def _em_note(self, ok: bool) -> None:
-        """记录一次东财调用结果：成功清零计数；失败按底层请求计（with_retry 已重试 attempts 次），
-        达到 EM_FAIL_LIMIT 后熔断 EM_COOLDOWN——反复打限流中的接口会把封禁越打越长。"""
+        """记录一次东财调用结果：成功清零计数和累计熔断次数；失败按底层请求计（with_retry 已重试 attempts 次），
+        达到 EM_FAIL_LIMIT 后熔断。冷却期按累计熔断次数指数退避（30 分钟、1 小时、2 小时……）：
+        反复打限流中的接口会把封禁越打越长，所以退避只增不减，直到一次成功才清零。冷却期超过 1 天时推送告警。"""
         if ok:
-            if self._em_fail_streak or self._em_skip_until:
+            if self._em_fail_streak or self._em_skip_until or self._em_ban_count or self._em_notified_until:
                 self._em_fail_streak = 0
                 self._em_skip_until = 0.0
+                self._em_ban_count = 0
+                self._em_notified_until = 0.0
                 self._write_ban_state()
             return
+        now = time.time()
+        # 上一轮冷却早已结束、之后又一直没有成功请求（收盘到次日开盘这种断档）：跨夜残留的计数不该继承，
+        # 否则隔夜后第一次失败会直接跳到大冷却，把盘前扫描拖慢。刚过冷却截止就失败则仍按同一波限流继续翻倍。
+        if now > self._em_skip_until + EM_BAN_RESET_GRACE:
+            self._em_fail_streak = 0
+            self._em_ban_count = 0
         self._em_fail_streak += self.attempts
         if self._em_fail_streak >= EM_FAIL_LIMIT:
-            self._em_skip_until = time.time() + EM_COOLDOWN
-            log.warning("东财连续 %d 次请求失败，%.0f 分钟内日线直接走新浪（避免延长限流）",
-                        self._em_fail_streak, EM_COOLDOWN / 60)
+            self._em_ban_count += 1
+            cooldown = EM_COOLDOWN_BASE * (2 ** min(self._em_ban_count - 1, EM_COOLDOWN_MAX_SHIFT))
+            self._em_skip_until = now + cooldown
+            log.warning("东财连续 %d 次请求失败，第 %d 次熔断：冷却 %.1f 分钟"
+                        "（冷却期内日线与快照直走备用源，避免延长限流）",
+                        self._em_fail_streak, self._em_ban_count, cooldown / 60)
+            if cooldown > EM_COOLDOWN_NOTIFY and self._em_notified_until != self._em_skip_until:
+                self._em_notified_until = self._em_skip_until  # 只对这一轮冷却推一次：多进程共享状态文件去重
+                self._notify_long_ban(self._em_ban_count, cooldown)
         self._write_ban_state()
+
+    def _notify_long_ban(self, ban_count: int, cooldown: float) -> None:
+        """冷却期超过 1 天：推送告警（未注入 notifier 时只写日志，不影响主流程）。"""
+        until = time.strftime("%Y-%m-%d %H:%M", time.localtime(self._em_skip_until))
+        detail = (f"东方财富接口连续第 {ban_count} 次触发熔断，冷却期已累计到 {cooldown / 3600:.1f} 小时"
+                  f"（至 {until} 结束）。期间日线与行情快照改走新浪/腾讯备用源；若长时间不恢复，"
+                  f"请检查网络出口或稍后重启相关任务。")
+        log.error("东财长时间限流：%s", detail)
+        if self.notifier is None:
+            return
+        try:
+            from notify.format import format_alert
+            self.notifier.send_text(format_alert("东方财富接口长时间限流", detail))
+        except Exception as e:  # noqa: BLE001 - 推送失败不能影响数据获取
+            log.warning("熔断告警推送失败: %s", e)
 
     def trade_calendar(self) -> list[date]:
         df = self._call(ak.tool_trade_date_hist_sina)
@@ -250,9 +292,9 @@ class AkClient:
     def daily_bars(self, code: str, start: date, end: date) -> pd.DataFrame:
         """前复权日线：东财 stock_zh_a_hist，限流/异常时切新浪 stock_zh_a_daily。
 
-        东财连续失败达到 EM_FAIL_LIMIT 后熔断 EM_COOLDOWN：冷却期内不再请求东财，
-        日线全部直走新浪（全量回填 800 股时每只都重试东财会把限流越打越长）。
-        冷却结束后第一次尝试若仍失败会立即重新熔断；一次成功即清零计数。
+        东财连续失败达到 EM_FAIL_LIMIT 后熔断：冷却期内不再请求东财，日线全部直走新浪（全量回填 800 股时
+        每只都重试东财会把限流越打越长）。冷却期按累计熔断次数指数退避，冷却结束后第一次尝试若仍失败会
+        立即进入更长的下一轮冷却；一次成功即清零。冷却超过 1 天时推送告警。
 
         新浪列名为英文、成交量单位是股（东财为手），除以 SINA_VOLUME_DIVISOR 拉齐。两家的前复权
         算法略有差异，回测评估只要求同一只股票的序列内部一致，混合来源可接受。"""
