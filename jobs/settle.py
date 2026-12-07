@@ -1,4 +1,4 @@
-"""收盘结算：15:35 定时 + 开机补跑。python -m jobs.settle"""
+"""收盘结算：17:00 定时（东财全市场日线约 17:00 才补齐）+ 开机补跑。python -m jobs.settle"""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -48,9 +48,13 @@ def _market_median(view, n: int = ADMIT_WINDOW) -> float | None:
     return median(rets) if len(rets) >= ADMIT_MIN_SAMPLES else None
 
 
-def _bear_on(store, d: date) -> bool:
-    """d 日行情是否为熊市。只认当天的标签：补跑历史日时没有标签就不套用（避免用未来行情做判断）。"""
-    doc = store.kv_get(f"regime:{d.isoformat()}")
+def _bear_on(store, d: date, calendar) -> bool:
+    """d 日开盘前是否处于熊市，只读取 d 日之前已经形成的标签。"""
+    try:
+        asof = calendar.prev_day(d)
+    except ValueError:
+        return False
+    doc = store.kv_get(f"regime:{asof.isoformat()}")
     return isinstance(doc, dict) and doc.get("state") == regime.BEAR
 
 
@@ -257,6 +261,10 @@ def settle_day(d: date, settings, store, cache, calendar, div_failed=frozenset()
     tracked = set(codes)
     view = DataView({c: df.loc[:pd.Timestamp(asof)] for c, df in panel.items() if c in tracked}, names,
                     asof=asof, industries=industries)
+    try:
+        regime.detect(store, cache, asof=asof)
+    except Exception:
+        common.log.exception("regime detect failed for %s", asof)
     broker, per_pick = SimBroker(), settings.capital / settings.max_picks
     def raw_bars(codes) -> dict:
         need = sorted(set(codes))
@@ -317,7 +325,7 @@ def settle_day(d: date, settings, store, cache, calendar, div_failed=frozenset()
         if notifier is not None and name == common.ACTIVE_ACCOUNT:
             _notify_fills(d, fills, acc, before, notifier)
 
-    bear = _bear_on(store, d)
+    bear = _bear_on(store, d, calendar)
     for status in ("incumbent", "shadow"):
         for strat in store.strategies_with_status(status):
             name = f"q:{strat}"

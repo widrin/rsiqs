@@ -387,9 +387,9 @@ def test_auction_filter_missing_spot_row_keeps_pick():
              pp("600001", conf=0.8),            # 有快照行但竞价价缺失（停牌）：不满足条件
              pp("600002", conf=0.7))
     spot = FakeAk(opens={"600001": float("nan")}, missing={"600000"}).spot()
-    assert [x.code for x in premarket.auction_filter(p, CANDS, spot)] == ["600000", "600002"]
+    assert [x.code for x in premarket.auction_filter(p, CANDS, spot)] == ["600002"]
     for empty in (None, pd.DataFrame()):  # 整个快照缺失：所有 keep 都保留
-        assert [x.code for x in premarket.auction_filter(p, CANDS, empty)] == ["600000", "600001", "600002"]
+        assert premarket.auction_filter(p, CANDS, empty) == []
 
 
 def test_auction_filter_keeps_candidates_only_sorted_by_confidence():
@@ -417,7 +417,7 @@ def test_finalize_without_plan_returns_quant(store):
     picks, reviewed, view = premarket.finalize(D, settings(), store, llm, ak, "active")
     # 无 plan 时返回全部候选（不再截断到 max_picks）
     assert [p.code for p in picks] == CODES[:6] and reviewed is False and view == ""
-    assert llm.calls == [] and ak.spot_calls() == 0
+    assert llm.calls == [] and ak.spot_calls() == 1
 
 
 def test_finalize_confirm_vetoes_but_never_adds(store):
@@ -458,8 +458,8 @@ def test_finalize_spot_failure_keeps_plan_picks_and_tells_llm(store):
     save_plan(store, "active", plan(pp("600001", hi=-5.0)))
     llm = FakeLLM({"auction:active": check({}, note="")})
     picks, reviewed, view = premarket.finalize(D, settings(), store, llm, FakeAk(spot_fail=True), "active")
-    assert [p.code for p in picks] == ["600001"] and reviewed is True and view == "偏强"
-    assert "竞价数据缺失" in llm.calls[0]["user"]
+    assert picks == [] and reviewed is False and "竞价数据缺失" in view
+    assert llm.calls == []
 
 
 def test_finalize_without_candidates_raises():
@@ -537,7 +537,7 @@ def test_fetch_spot_keeps_partial_rows_on_timeout():
 def test_run_final_without_plans_pushes_quant_without_spot(store):
     ak, notifier = FakeAk(), Recorder()
     premarket.run_final(D, settings(), store, FakeLLM({}), ak, notifier, CAL)
-    assert ak.spot_calls() == 0
+    assert ak.spot_calls() == 1
     act, meta = store.load_recommendation(D, "h:active")
     assert [p.code for p in act] == CODES[:6] and meta["llm_reviewed"] is False
     assert meta["ref_close"] == {c: 10.0 for c in CODES[:6]}  # 没有快照：记扫描时的昨收，结算再比较

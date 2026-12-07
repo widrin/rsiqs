@@ -81,8 +81,12 @@ def main(now: datetime | None = None, sleep=_time.sleep) -> bool:
             notifier.send_text(format_alert("盘前推荐未推送", f"补跑扫描到 {clock():%H:%M} 才完成，已过时"))
             return False
     llm = common.make_llm(settings, store)
-    return common.run_job("premarket_final", d, lambda: premarket.run_final(
-        d, settings, store, llm, client, notifier, calendar), store, notifier)
+    def finalize_and_send() -> None:
+        sent = premarket.run_final(d, settings, store, llm, client, notifier, calendar)
+        if sent is False:
+            raise common.JobFailed("盘前推荐已写入，但企业微信推送失败")
+
+    return common.run_job("premarket_final", d, finalize_and_send, store, notifier)
 
 
 if __name__ == "__main__":

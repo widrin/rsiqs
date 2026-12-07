@@ -125,6 +125,8 @@ class SimBroker:
             if bar.open <= pick.stop:
                 continue  # opened at or below the stop: the plan is already broken
             price = _clip(bar.open * (1 + self.slip), band)
+            if price > pick.entry_max:
+                continue  # the actual executable price must respect the planned ceiling
             if pick.weight is not None:
                 # AI 建议仓位：budget = total_capital * weight，受剩余现金夹取。
                 # total_capital 未提供（backtest / 旧测试）时退回 capital_per_pick 的等分行为，

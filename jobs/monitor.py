@@ -6,7 +6,7 @@ import time as _time
 from datetime import date, datetime, time, timedelta
 
 from engine.ledger import ex_rights_price
-from engine.rules import at_limit_up, limit_prices
+from engine.rules import at_limit_up, calc_fee, limit_prices, round_lot
 from jobs import common
 from jobs.settle import BIG_EX_GAP
 from notify.format import format_alert
@@ -30,8 +30,6 @@ def _check_recommendation_buys(d: date, store, rows: dict, sent: set, notifier,
     已持仓的推荐代码跳过（撮合已买）。额外检查现金约束：broker step 2 对每只算 qty=round_lot(
     min(budget, cash*0.999)/price)，qty<100 就跳过；这里同步检查，避免误导推送"可买"但实际
     cash 不够连 1 手都买不起。"""
-    from engine.rules import round_lot
-
     out = []
     rec = store.load_recommendation(d, ACCOUNT)
     if rec is None:
@@ -54,20 +52,26 @@ def _check_recommendation_buys(d: date, store, rows: dict, sent: set, notifier,
             continue  # 停牌或无有效昨收，无法算涨停价
         name = str(row.get("name") or pick.name)
         up, _ = limit_prices(pick.code, name, prev, d)
-        # 现金约束：broker 同款 budget 计算
+        # 现金约束：与 broker 使用同一预算、整手和最低佣金口径
         if pick.weight is not None and total_capital is not None:
             budget = total_capital * pick.weight
         elif pick.weight is not None:
             budget = pick.weight * 500_000  # 生产默认 total_capital
         else:
             budget = 100_000  # 生产默认 capital_per_pick
-        can_buy = cash * 0.999 >= 100 * open_price or cash * 0.999 >= 100 * last_price
+        def can_buy(price: float) -> bool:
+            if not price > 0:
+                return False
+            qty = round_lot(min(budget, cash * 0.999) / price)
+            while qty >= 100 and price * qty + calc_fee("BUY", price * qty, d) > cash:
+                qty -= 100
+            return qty >= 100
         # --- 开盘触发（撮合口径） ---
         key_open = f"{pick.code}:开盘可买"
         if (key_open not in sent and open_price > 0
                 and pick.stop < open_price <= pick.entry_max and not at_limit_up(open_price, up)):
             sent.add(key_open)
-            if not can_buy:
+            if not can_buy(open_price):
                 msg = format_alert(
                     f"开盘达买区 {pick.code} {name}",
                     f"竞价价 {open_price:.2f}，在买入区间（≤ {pick.entry_max:.2f}，止损 {pick.stop:.2f}），"
@@ -86,7 +90,7 @@ def _check_recommendation_buys(d: date, store, rows: dict, sent: set, notifier,
         if (key_intra not in sent and last_price > 0
                 and pick.stop < last_price <= pick.entry_max):
             sent.add(key_intra)
-            if not can_buy:
+            if not can_buy(last_price):
                 msg = format_alert(
                     f"盘中达买区 {pick.code} {name}",
                     f"现价 {last_price:.2f} 回踩入买入区间（≤ {pick.entry_max:.2f}，止损 {pick.stop:.2f}），"
@@ -160,6 +164,11 @@ def check_once(d: date, store, client, notifier, cache=None, calendar=None) -> l
     all_codes = sorted(held_codes | rec_codes)
     if not all_codes:
         return []  # 既没持仓也没推荐，不用拉 spot
+    before = acc.to_dict() if acc is not None else None
+    if acc is not None:
+        acc.start_day(d)
+        if acc.to_dict() != before:
+            store.save_account(acc)
     rows = {str(r["code"]): r for r in client.spot(all_codes, fallback=True).to_dict("records")}
     key = f"monitor_sent:{d.isoformat()}"
     sent = set(store.kv_get(key) or [])

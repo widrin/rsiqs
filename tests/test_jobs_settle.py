@@ -136,7 +136,7 @@ def test_bear_admission_blocks_when_proxy_missing():
 def test_bear_gate_applies_to_strategy_accounts_only(env, monkeypatch):
     """熊市标签生效时策略账户不开新仓；LLM 账户不受影响。"""
     dates, store = env["dates"], env["store"]
-    store.kv_set(f"regime:{dates[101].isoformat()}",
+    store.kv_set(f"regime:{dates[100].isoformat()}",
                  {"state": "bear", "asof": dates[101].isoformat(), "close": 1.0,
                   "ma_long": 2.0, "ret_short": -0.05, "above_ma": False})
     calls: list[date] = []

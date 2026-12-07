@@ -410,7 +410,7 @@ def _merge(q: Pick, pp: PlannedPick) -> Pick:
 def auction_filter(plan: PremarketPlan, cands: list[Pick], spot: pd.DataFrame | None) -> list[Pick]:
     """确定性规则：取计划中 action=keep 且仍在候选里的股票；有竞价行时要求竞价涨幅在
     [min_gap_pct, max_gap_pct] 内，且最终采用的 stop < 竞价价 <= 最终采用的 entry_max（与撮合口径一致）；
-    没有竞价行则保留。按 confidence 降序。"""
+    缺少竞价行或竞价数据时剔除。按 confidence 降序。"""
     by_code = {p.code: p for p in cands}
     rows = _spot_rows(spot, list(by_code))
     out: list[Pick] = []
@@ -422,10 +422,11 @@ def auction_filter(plan: PremarketPlan, cands: list[Pick], spot: pd.DataFrame | 
         seen.add(code)
         pick = _merge(by_code[code], pp)
         row = rows.get(code)
-        if row is not None:
-            gap, op = _gap_pct(row), _f(row.get("open"))
-            if gap is None or not pp.min_gap_pct <= gap <= pp.max_gap_pct or not pick.stop < op <= pick.entry_max:
-                continue
+        if row is None:
+            continue
+        gap, op = _gap_pct(row), _f(row.get("open"))
+        if gap is None or not pp.min_gap_pct <= gap <= pp.max_gap_pct or not pick.stop < op <= pick.entry_max:
+            continue
         out.append(pick)
     return out
 
@@ -473,7 +474,12 @@ def _rule_result(settings: Settings, plan: PremarketPlan | None, cands: list[Pic
                  spot: pd.DataFrame | None) -> tuple[list[Pick], bool, str]:
     """不调用 LLM 的确定性结果：无计划用量化；有计划用规则过滤。也是竞价确认失败或超时时的结果。
     注意：不再截断到 max_picks——推荐独立于模拟盘资金约束，broker 撮合时才受 cash/weight 限制。"""
+    if spot is None or spot.empty:
+        return [], False, SPOT_MISSING
     if plan is None:
+        rows = _spot_rows(spot, [p.code for p in cands])
+        if len(rows) < len(cands):
+            return [], False, SPOT_MISSING
         return cands, False, ""
     prelim = auction_filter(plan, cands, spot)
     if not prelim:
@@ -487,7 +493,7 @@ def finalize(d: dt.date, settings: Settings, store: Store, llm: LLM, client: AkC
     """返回 (picks, llm_reviewed, market_view)。spot=None 时自行拉取快照；传入空表表示竞价数据缺失。"""
     cands, ctx = _load_candidates(d, store)
     plan = load_plan(store, d, playbook_kind)
-    if plan is not None and spot is None:
+    if spot is None:
         spot = _safe(lambda: client.spot([p.code for p in cands]), None)
     cands, plan = _ex_adjust(cands, plan, ctx, spot)
     base = _rule_result(settings, plan, cands, spot)
@@ -544,9 +550,7 @@ def run_final(d: dt.date, settings: Settings, store: Store, llm: LLM, client: Ak
     deadline = time.monotonic() + FINAL_DEADLINE
     cands, ctx = _load_candidates(d, store)  # 没有候选直接抛错，由 run_job 告警
     plans = {k: load_plan(store, d, k) for k in KINDS}
-    spot = pd.DataFrame()  # 两路都没有计划时用不到快照
-    if any(p is not None for p in plans.values()):
-        spot = _fetch_spot(client, min(SPOT_TIMEOUT, max(0.0, deadline - time.monotonic())), [p.code for p in cands])
+    spot = _fetch_spot(client, min(SPOT_TIMEOUT, max(0.0, deadline - time.monotonic())), [p.code for p in cands])
     fallback = {k: _rule_result(settings, *reversed(_ex_adjust(cands, plans[k], ctx, spot)), spot) for k in KINDS}
     timeout = min(AUCTION_TIMEOUT, max(1.0, deadline - time.monotonic()))
     pool = cf.ThreadPoolExecutor(max_workers=len(KINDS), thread_name_prefix="premarket")
@@ -570,4 +574,4 @@ def run_final(d: dt.date, settings: Settings, store: Store, llm: LLM, client: Ak
                 "ref_close": _ref_close(picks, ctx, spot)}  # 结算据此判断价位是否需要按除权换算
         store.save_recommendation(d, f"h:{kind}", picks, meta)
     picks, reviewed, view = results["active"]
-    notifier.send_markdown(format_recommendation(d, picks, reviewed, view))
+    return notifier.send_markdown(format_recommendation(d, picks, reviewed, view))
