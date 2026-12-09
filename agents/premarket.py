@@ -161,6 +161,7 @@ def scan(d: dt.date, settings: Settings, store: Store, cache: BarCache, client: 
     panel, names, industries = cache.load_panel(codes, asof - dt.timedelta(days=HISTORY_DAYS), asof)
     view = DataView(panel, names, asof, industries=industries)
     picks = strategy.select(view)[:CANDIDATE_COUNT]
+    diagnostics = getattr(strategy, "last_diagnostics", None)
     cand = [p.code for p in picks]
     context = {
         "news": _jsonable(_safe(lambda: client.news_global(NEWS_LIMIT), [])),
@@ -169,9 +170,16 @@ def scan(d: dt.date, settings: Settings, store: Store, cache: BarCache, client: 
         "stock_news": {c: _jsonable(_safe(lambda c=c: client.stock_news(c, limit=STOCK_NEWS_LIMIT), [])
                                     [:STOCK_NEWS_LIMIT]) for c in cand},
         "stats": {c: _stats(view, c) for c in cand},
+        "scan_diagnostics": {"asof": asof.isoformat(), "universe": len(codes),
+                             "available": len(panel),
+                             "temporarily_unavailable": getattr(cache, "last_unavailable", []),
+                             "strategy": diagnostics},
     }
     store.save_candidates(d, picks, context)
-    log.info("premarket scan %s: %d candidates", d, len(picks))
+    reason = diagnostics.get("reason") if isinstance(diagnostics, dict) else None
+    log.info("premarket scan %s: %d candidates; available=%d/%d; strategy=%s; reason=%s; diagnostics=%s",
+             d, len(picks), len(panel), len(codes), getattr(strategy, "name", type(strategy).__name__),
+             reason or ("selected" if picks else "no_pick_reason_unavailable"), diagnostics)
     return picks
 
 

@@ -9,6 +9,7 @@ from engine.dataview import DataView
 from engine.types import Pick
 from strategies.base import list_strategies, load_strategy
 from strategies.baseline_momo import STRATEGY, BaselineMomo
+from strategies.ind_rs_adaptive3c_2611 import IndRsAdaptive3c
 
 DATES = pd.bdate_range("2026-01-05", periods=80)
 ASOF = DATES[-1].date()
@@ -90,6 +91,13 @@ def test_returns_up_to_15_ordered_candidates():
 
 def test_empty_view():
     assert STRATEGY.select(DataView({}, {}, asof=ASOF)) == []
+
+
+def test_adaptive_strategy_exposes_empty_scan_reason():
+    strategy = IndRsAdaptive3c()
+    assert strategy.select(DataView({}, {}, asof=ASOF)) == []
+    assert strategy.last_diagnostics["stage"] == "minimum_sample"
+    assert strategy.last_diagnostics["eligible"] == 0
 
 
 def test_limit_up_uses_rules_in_force_on_asof():

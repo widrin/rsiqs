@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 import data.akshare_client as akc
-from data.akshare_client import AkClient, DataError, with_retry
+from data.akshare_client import AkClient, DataError, NoDataError, with_retry
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +96,18 @@ def test_daily_bars_falls_back_to_sina_and_converts_volume(monkeypatch):
     assert seen == {"symbol": "sh600000", "start_date": "20260105", "end_date": "20260106", "adjust": "qfq"}
     assert list(df.columns) == ["date", "open", "high", "low", "close", "volume", "amount"]
     assert df["volume"].tolist() == [1000.0, 1200.0]  # 新浪单位为股，除以 100 拉齐成手
+
+
+def test_daily_bars_classifies_sina_empty_shape_as_no_data(monkeypatch):
+    def em_fail(**kw):
+        raise ConnectionError("push2 rate limited")
+
+    def sina_empty(**kw):
+        raise ValueError("Length mismatch: Expected axis has 0 elements, new values have 2 elements")
+
+    fake_ak(monkeypatch, stock_zh_a_hist=em_fail, stock_zh_a_daily=sina_empty)
+    with pytest.raises(NoDataError, match="daily bars unavailable"):
+        AkClient().daily_bars("689009", date(2026, 1, 5), date(2026, 1, 6))
 
 
 def test_sina_symbol_prefix():

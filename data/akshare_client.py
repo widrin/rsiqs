@@ -109,6 +109,10 @@ def _install_sw_ssl_bypass() -> None:
 class DataError(Exception):
     pass
 
+
+class NoDataError(DataError):
+    pass
+
 # 新浪分红明细（stock_history_dividend_detail，indicator="分红"）：数值按每 10 股给出
 DIVIDEND_COLS = {"送股": "bonus10", "转增": "transfer10", "派息": "cash10", "进度": "status", "除权除息日": "ex_date"}
 
@@ -309,8 +313,13 @@ class AkClient:
                 self._em_note(False)
                 log.warning("东财日线失败(%s)，切换新浪: %s", code, e)
         if sina:
-            df = self._call(ak.stock_zh_a_daily, symbol=_sina_symbol(code),
-                            start_date=_fmt(start), end_date=_fmt(end), adjust="qfq")
+            try:
+                df = self._call(ak.stock_zh_a_daily, symbol=_sina_symbol(code),
+                                start_date=_fmt(start), end_date=_fmt(end), adjust="qfq")
+            except ValueError as e:
+                if "Length mismatch: Expected axis has 0 elements" not in str(e):
+                    raise
+                raise NoDataError(f"daily bars unavailable for {code}") from e
         cols = ["date", "open", "high", "low", "close", "volume", "amount"]
         if df is None or df.empty:
             return pd.DataFrame(columns=cols)

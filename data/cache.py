@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from data.akshare_client import NoDataError
 from engine.types import Bar
 
 log = logging.getLogger(__name__)
@@ -37,7 +38,10 @@ CREATE TABLE IF NOT EXISTS dividends (
     PRIMARY KEY (code, ex_date));
 CREATE TABLE IF NOT EXISTS stock_industry (
     code TEXT PRIMARY KEY, industry TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bar_unavailable (
+    code TEXT PRIMARY KEY, retry_after TEXT NOT NULL, reason TEXT NOT NULL);
 """
+NO_DATA_RETRY_DAYS = 7
 
 
 class BarCache:
@@ -47,6 +51,7 @@ class BarCache:
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.conn.executescript(SCHEMA)
+        self.last_unavailable: list[str] = []
         self.last_rebased: list[str] = []  # 最近一次 update 中因复权基准变化而全量重拉的代码
 
     def last_date(self, code: str) -> date | None:
@@ -80,16 +85,26 @@ class BarCache:
         记在 self.last_rebased。"""
         failed = []
         self.last_rebased = []
+        self.last_unavailable = []
         for code in codes:
             try:
                 if full:
                     self._delete(code)
+                    with self.conn:
+                        self.conn.execute("DELETE FROM bar_unavailable WHERE code=?", (code,))
+                unavailable = self.conn.execute(
+                    "SELECT retry_after FROM bar_unavailable WHERE code=?", (code,)).fetchone()
+                if unavailable and unavailable[0] >= date.today().isoformat():
+                    self.last_unavailable.append(code)
+                    continue
                 last = self.last_date(code)
                 if last and last >= end:
                     continue
                 tail = self._tail(code) if last else None
                 start = date.fromisoformat(tail["date"].iloc[-1]) if last else start_default
                 df = self.client.daily_bars(code, start, end)
+                with self.conn:
+                    self.conn.execute("DELETE FROM bar_unavailable WHERE code=?", (code,))
                 if last and not df.empty and self._rebased(tail, df):
                     log.info("%s 复权基准变化，全量重新下载", code)
                     full_df = self.client.daily_bars(code, start_default, end)
@@ -106,6 +121,13 @@ class BarCache:
                 with self.conn:
                     self.conn.executemany(
                         "INSERT OR REPLACE INTO bar_daily VALUES (?,?,?,?,?,?,?,?)", rows)
+            except NoDataError as e:
+                retry_after = date.today() + timedelta(days=NO_DATA_RETRY_DAYS)
+                with self.conn:
+                    self.conn.execute("INSERT OR REPLACE INTO bar_unavailable VALUES (?,?,?)",
+                                      (code, retry_after.isoformat(), str(e)))
+                self.last_unavailable.append(code)
+                log.warning("%s daily data unavailable until %s: %s", code, retry_after, e)
             except Exception as e:  # noqa: BLE001
                 log.warning("更新 %s 失败: %s", code, e)
                 failed.append(code)

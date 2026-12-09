@@ -109,6 +109,7 @@ class FakeStrategy:
 
     def select(self, view):
         self.asof = view.asof
+        self.last_diagnostics = {"stage": "test", "reason": None}
         return [qpick(c, i) for i, c in enumerate(sorted(view.codes()))]
 
 
@@ -190,6 +191,8 @@ def test_scan_saves_top_candidates_and_context():
     assert [n["code"] for n in ctx["notices"]] == ["600000"]
     assert len(ctx["stock_news"]["600000"]) == 3
     assert ctx["stats"]["600000"] == {"prev_close": 10.0, "avg_amount20": 2e8}
+    assert ctx["scan_diagnostics"]["available"] == len(CODES)
+    assert ctx["scan_diagnostics"]["strategy"] == {"stage": "test", "reason": None}
     json.dumps(ctx)  # 可序列化
 
 

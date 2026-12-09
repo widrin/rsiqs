@@ -4,6 +4,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
+from data.akshare_client import NoDataError
 from data.cache import BarCache
 
 COLS = ["date", "open", "high", "low", "close", "volume", "amount"]
@@ -86,6 +87,20 @@ def test_failure_of_one_code_does_not_block_others(cache):
     assert c.update(["BAD", "600000"], date(2026, 1, 8)) == ["BAD"]
     assert c.last_date("600000") == date(2026, 1, 8)
     assert c.last_date("BAD") is None
+
+
+def test_no_data_code_is_suppressed_for_retry_window(cache):
+    c, client = cache
+    def unavailable(code, start, end):
+        client.calls.append((code, start, end))
+        raise NoDataError("source has no rows")
+    client.daily_bars = unavailable
+    assert c.update(["689009"], date(2026, 1, 8)) == []
+    assert c.last_unavailable == ["689009"]
+    first_call_count = len(client.calls)
+    assert c.update(["689009"], date(2026, 1, 9)) == []
+    assert c.last_unavailable == ["689009"]
+    assert len(client.calls) == first_call_count
 
 
 def test_load_panel_prev_close_and_names(cache):

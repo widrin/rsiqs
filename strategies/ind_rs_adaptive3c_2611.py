@@ -21,6 +21,7 @@ class IndRsAdaptive3c:
     dd_slow = 0.22
 
     def select(self, view: DataView) -> list[Pick]:
+        self.last_diagnostics = {"stage": "universe_filter", "eligible": 0}
         rows = []
         dds = []
         for code in view.codes():
@@ -60,17 +61,24 @@ class IndRsAdaptive3c:
                          "r20": r20, "r5": r5, "r60": r60, "above60": close > ma60,
                          "sigma20": sigma20, "sigma60": sigma60})
         if len(rows) < 50 or len(dds) < 50:
+            self.last_diagnostics = {"stage": "minimum_sample", "eligible": len(rows), "drawdown_samples": len(dds)}
             return []
 
         df = pd.DataFrame(rows)
         breadth = float(df["above60"].mean())
         mkt20 = float(df["r20"].median())
         dd_med = float(pd.Series(dds).median())
+        self.last_diagnostics = {"stage": "market_filter", "eligible": len(rows), "breadth": breadth,
+                                 "market_return_20d": mkt20, "median_drawdown": dd_med,
+                                 "dd_stop": self.dd_stop, "dd_slow": self.dd_slow}
         if not (math.isfinite(breadth) and math.isfinite(dd_med)):
+            self.last_diagnostics["reason"] = "non_finite_market_metrics"
             return []
         if dd_med >= self.dd_stop:
+            self.last_diagnostics["reason"] = "drawdown_stop"
             return []
         if dd_med >= self.dd_slow and view.asof.toordinal() % 2 == 1:
+            self.last_diagnostics["reason"] = "slow_drawdown_alternating_brake"
             return []
 
         # 诊断 C：去掉防守档，只剩进攻/中性两档
@@ -85,6 +93,8 @@ class IndRsAdaptive3c:
 
         df = df[df["industry"].isin(set(ind["industry"]))].copy()
         if df.empty:
+            self.last_diagnostics["stage"] = "industry_filter"
+            self.last_diagnostics["reason"] = "no_selected_industries"
             return []
         # 诊断 C：不做 r20 > r20_med 过滤（合并 A 的改动）
         if df.empty:
@@ -114,6 +124,8 @@ class IndRsAdaptive3c:
             counts[r.industry] = counts.get(r.industry, 0) + 1
             if len(picks) >= self.daily_picks:
                 break
+        self.last_diagnostics = {**self.last_diagnostics, "stage": "ranking", "ranked": len(df),
+                                 "selected": len(picks), "reason": None if picks else "no_tradeable_pick"}
         return picks
 
 
