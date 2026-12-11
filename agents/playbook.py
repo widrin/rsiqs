@@ -238,3 +238,16 @@ def git_commit(paths: list[str], message: str) -> bool | None:
     except (OSError, subprocess.SubprocessError) as e:
         log.warning("git commit failed: %s（如果留下了 .git/index.lock，确认没有 git 在运行后手动删除）", e)
         return False
+
+
+def git_push() -> bool:
+    """尽力推送当前分支到其 upstream。推送失败不撤销本地提交。"""
+    try:
+        code, text = _git("push")
+        if code != 0:
+            log.warning("git push failed; local commit is retained: %s", text[-500:])
+            return False
+        return True
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("git push failed; local commit is retained: %s", e)
+        return False
