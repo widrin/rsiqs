@@ -107,6 +107,26 @@ def test_rerun_is_idempotent(env):
     assert len(store.nav_series("h:active")) == 3
 
 
+def test_zt_pool_saved_once_per_day(env):
+    dates, store = env["dates"], env["store"]
+    settle.main(now=at(dates[101], 16))
+    rows = store.kv_get(f"zt_pool:{dates[101].isoformat()}")
+    assert rows and rows[0]["code"] == "600001" and rows[0]["boards"] == 2.0
+    env["client"].calls.pop("zt_pool", None)
+    settle.main(now=at(dates[101], 17))  # 已存过：不再请求接口
+    assert env["client"].calls.get("zt_pool", 0) == 0
+
+
+def test_zt_pool_empty_day_not_saved_and_retried(env):
+    dates, store = env["dates"], env["store"]
+    env["client"].zt_empty = True
+    settle.main(now=at(dates[101], 16))
+    assert store.kv_get(f"zt_pool:{dates[101].isoformat()}") is None
+    env["client"].zt_empty = False
+    settle.main(now=at(dates[101], 17))  # 没有待结算日也会补取最近收盘日的涨停池
+    assert store.kv_get(f"zt_pool:{dates[101].isoformat()}")
+
+
 def test_bear_admission_filters_weaker_picks():
     """熊市准入：20 日与 5 日都要强于中位数；数据不足的候选同样被剔除。"""
     codes = [f"60{i:04d}" for i in range(60)]

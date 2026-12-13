@@ -27,6 +27,7 @@ def main() -> int:
         "news_global": lambda: c.news_global(3),
         "stock_news": lambda: c.stock_news("600000", 2),
         "notices": lambda: c.notices(end - timedelta(days=1)).head(3),
+        "zt_pool": lambda: c.zt_pool(end - timedelta(days=1)).head(3),
     }
     failed = 0
     for name, fn in checks.items():

@@ -32,8 +32,14 @@ CONS_CODE_COL = "成分券代码"
 CLS_COLS = {"标题": "title", "内容": "content", "发布日期": "date", "发布时间": "time"}
 STOCK_NEWS_COLS = {"新闻标题": "title", "新闻内容": "content", "发布时间": "time"}
 NOTICE_COLS = {"代码": "code", "名称": "name", "公告标题": "title", "公告类型": "type"}
+# 东财涨停板池（stock_zt_pool_em）：时段列形如 "092530" 的字符串，数值列交给 NUMERIC 转 float
+ZT_POOL_COLS = {"代码": "code", "名称": "name", "涨跌幅": "pct", "最新价": "close", "成交额": "amount",
+                "换手率": "turnover", "封板资金": "seal_amount", "首次封板时间": "first_seal",
+                "最后封板时间": "last_seal", "炸板次数": "open_times", "连板数": "boards",
+                "所属行业": "industry"}
 SPOT_COLS = ["code", "name", "open", "prev_close", "last", "pct", "volume", "amount", "high"]
-NUMERIC = ["open", "high", "low", "close", "volume", "amount", "prev_close", "last", "pct", "change"]
+NUMERIC = ["open", "high", "low", "close", "volume", "amount", "prev_close", "last", "pct", "change",
+           "turnover", "seal_amount", "open_times", "boards"]
 # 东财个股报价（stock_bid_ask_em，item/value 两列）：盘前定稿和盘中监控只需要少数代码，不必翻全市场
 BID_ASK_COLS = {"今开": "open", "昨收": "prev_close", "最新": "last", "涨幅": "pct", "总手": "volume",
                 "金额": "amount", "最高": "high"}
@@ -670,5 +676,17 @@ class AkClient:
         if df is None or df.empty:
             return pd.DataFrame(columns=list(NOTICE_COLS.values()))
         out = _pick(df, NOTICE_COLS, "stock_notice_report")
+        out["code"] = out["code"].astype(str).str.zfill(6)
+        return out.reset_index(drop=True)
+
+    def zt_pool(self, d: date) -> pd.DataFrame:
+        """d 日涨停板池（东财）；收盘后当天数据才齐全，非交易日或还没出数据时返回空表。
+
+        只有情绪指标（封板率、连板高度、炸板次数）会用到的原料，暂不参与选股和撮合。
+        列为 ZT_POOL_COLS 的英文名。"""
+        df = _empty_on_key_error(self._em_get, ak.stock_zt_pool_em, date=_fmt(d))
+        if df is None or df.empty:
+            return pd.DataFrame(columns=list(ZT_POOL_COLS.values()))
+        out = _pick(df, ZT_POOL_COLS, "stock_zt_pool_em")
         out["code"] = out["code"].astype(str).str.zfill(6)
         return out.reset_index(drop=True)

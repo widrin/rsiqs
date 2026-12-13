@@ -421,9 +421,31 @@ def main(now: datetime | None = None) -> list[date]:
         return _settle_pending(now, settings, store, client, cache, calendar, notifier)
 
 
+def _save_zt_pool(store, client, d: date, notifier) -> None:
+    """d 日涨停板池落 kv（键 zt_pool:YYYY-MM-DD）。只存情绪指标的原料，暂不接入选股信号。
+
+    收盘后数据源偶尔还没出当天数据（返回空表）：空表不落库，下次运行再取。取失败只告警，
+    不影响结算。"""
+    key = f"zt_pool:{d.isoformat()}"
+    if store.kv_get(key) is not None:
+        return
+    try:
+        df = client.zt_pool(d)
+    except Exception as e:  # noqa: BLE001 - 情绪指标原料，取不到不能影响结算
+        common.log.warning("涨停板池 %s 获取失败: %s", d, e)
+        notifier.send_text(format_alert("涨停板池获取失败", f"{d.isoformat()}：{e}"))
+        return
+    if df.empty:
+        common.log.info("涨停板池 %s 为空（数据源可能还没更新），下次再取", d)
+        return
+    store.kv_set(key, df.astype(object).where(df.notna(), None).to_dict("records"))
+
+
 def _settle_pending(now, settings, store, client, cache, calendar, notifier) -> list[date]:
     days = pending_days(store, calendar, now)
     if not days:
+        # 结算日都已记过账，仍补取一次最近收盘日的涨停板池（空表不落库，之后的运行会重试）
+        _save_zt_pool(store, client, common.last_closed_day(now, calendar), notifier)
         return []
     refresh_universe(store, client)
     # 待结算日的推荐代码也刷新：股票池外的推荐缺 d 日 K 线时，结算要能发现并暂停，而不是当作停牌
@@ -442,6 +464,8 @@ def _settle_pending(now, settings, store, client, cache, calendar, notifier) -> 
         if not ok:
             break
         done.append(d)
+    if done:  # 只在这一天真的结算成功后才取涨停池，失败的结算日下次连数据一起重试
+        _save_zt_pool(store, client, done[-1], notifier)
     if done:
         div_failed.update(refresh_dividends(store, client, cache))  # 当天新买入的持仓：供次日盘中监控
     if div_failed:

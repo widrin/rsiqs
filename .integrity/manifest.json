@@ -1,6 +1,6 @@
 {
   "engine/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "engine/backtest.py": "501d5ffcdf7b8f65b8c7fdcb634997145183322cac9edc12a77125b0f9ee064c",
+  "engine/backtest.py": "43fe24ada6cb97ac9dee463990e20f966fee04faefa8b6423e802603b1e0b1cb",
   "engine/broker.py": "a5cba353e6ebd139993fca4e2cf29190b068366271258e8e35b7df9befbda45d",
   "engine/calendar.py": "8da5d219c2d21424c67405a96c45efe1416bb1e61e3ecc44daa20861c29a6713",
   "engine/dataview.py": "74c621784ce09606a87cb703344e431309eac62d100f88c1b396a4a0eab73232",

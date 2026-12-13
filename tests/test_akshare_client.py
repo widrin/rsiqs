@@ -417,6 +417,36 @@ def test_notices(monkeypatch):
     assert df.iloc[0].tolist() == ["000600", "浦发银行", "年报", "定期报告"]
 
 
+def test_zt_pool(monkeypatch):
+    seen = {}
+    raw = pd.DataFrame({"序号": [1], "代码": [600000], "名称": ["浦发银行"], "涨跌幅": [10.01],
+                        "最新价": [10.5], "成交额": [3.2e8], "流通市值": [1e10], "总市值": [1e10],
+                        "换手率": [1.2], "封板资金": [8.8e7], "首次封板时间": ["092530"],
+                        "最后封板时间": ["145500"], "炸板次数": [2], "涨停统计": ["3/2"],
+                        "连板数": [2], "所属行业": ["银行"]})
+
+    def pool(date):
+        seen["date"] = date
+        return raw
+
+    fake_ak(monkeypatch, stock_zt_pool_em=pool)
+    df = AkClient().zt_pool(date(2026, 10, 15))
+    assert seen == {"date": "20261015"}
+    assert df.iloc[0].to_dict() == {"code": "600000", "name": "浦发银行", "pct": 10.01, "close": 10.5,
+                                    "amount": 3.2e8, "turnover": 1.2, "seal_amount": 8.8e7,
+                                    "first_seal": "092530", "last_seal": "145500",
+                                    "open_times": 2.0, "boards": 2.0, "industry": "银行"}
+
+
+def test_zt_pool_empty_day_returns_typed_empty(monkeypatch):
+    def pool(date):
+        raise KeyError("没有数据")
+
+    fake_ak(monkeypatch, stock_zt_pool_em=pool)
+    df = AkClient().zt_pool(date(2026, 10, 18))
+    assert df.empty and "code" in df.columns and "boards" in df.columns
+
+
 def test_empty_results_raising_key_error_are_empty(monkeypatch):
     def no_rows(**kw):  # akshare 在没有结果时对空表取列，抛 KeyError
         raise KeyError("代码")

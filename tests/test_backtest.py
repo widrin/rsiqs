@@ -91,6 +91,7 @@ def test_backtest_result_shape_and_trading():
     assert any(f.side == "SELL" and f.reason == "到期" for f in res.fills)
     assert res.metrics["n_days"] == len(CAL.between(DAYS[2], DAYS[20])) == len(res.nav) - 1
     assert res.metrics["total_return"] > 0  # 买的是上涨股
+    assert res.gaps == {}  # 面板完整，没有停牌或数据缺失
 
 
 def test_benchmark_with_date_index_is_normalized():
@@ -207,3 +208,47 @@ def test_benchmark_counts_first_day():
     res = run_backtest(BuyOnce(), _panel(), NAMES, CAL, DAYS[2], DAYS[10], bench, capital=100_000, max_picks=1)
     flat = run_backtest(BuyOnce(), _panel(), NAMES, CAL, DAYS[2], DAYS[10], BENCH, capital=100_000, max_picks=1)
     assert res.metrics["excess_ann"] == pytest.approx(flat.metrics["excess_ann"] - 0.1 / 9 * 252)
+
+
+def test_gap_kinds_distinguish_suspension_from_missing_data():
+    panel = _panel()
+    panel["600002"] = panel["600002"].drop(IDX[4])  # 中间停牌一天
+    panel["000003"] = panel["000003"].iloc[:10]     # 第 10 天后没有日线（抓数失败或退市）
+    panel["600009"] = panel["600001"].iloc[20:]     # 第 20 天才上市
+    index = DayBars(panel, NAMES)
+    assert index.gap("600001", DAYS[4]) is None
+    assert index.gap("600002", DAYS[4]) == "suspended"
+    assert index.gap("000003", DAYS[4]) is None
+    assert index.gap("000003", DAYS[15]) == "missing"  # 其他股票这天还有数据
+    assert index.gap("600009", DAYS[10]) == "unlisted"
+    assert index.gap("999999", DAYS[10]) == "missing"  # 面板里根本没有这只股票
+    assert index.gap("000003", date(2030, 1, 1)) == "after_end"  # 整个面板都没有这天
+
+
+class BuyBoth:
+    """只买一次 600002（中间停牌一天）与 000003（第 10 天后没有日线），持有到回测末尾之后。"""
+
+    name = "buy_both"
+
+    def __init__(self):
+        self.done = False
+
+    def select(self, view):
+        if self.done:
+            return []
+        self.done = True
+        out = []
+        for code in ("600002", "000003"):
+            last = float(view.history(code, 1)["close"].iloc[-1])
+            out.append(Pick(code, NAMES[code], 1.0, last * 1.05, last * 0.5, last * 2.0, 12))
+        return out
+
+
+def test_backtest_counts_suspension_and_data_gap_separately():
+    panel = _panel()
+    panel["600002"] = panel["600002"].drop(IDX[4])
+    panel["000003"] = panel["000003"].iloc[:10]
+    res = run_backtest(BuyBoth(), panel, NAMES, CAL, DAYS[2], DAYS[12], BENCH, capital=100_000, max_picks=2)
+    assert [f.side for f in res.fills] == ["BUY", "BUY"]
+    # 600002 停牌 1 天；000003 从第 10 天起没有数据，回测末端是第 12 天，共 3 天
+    assert res.gaps == {"suspended": 1, "missing": 3}

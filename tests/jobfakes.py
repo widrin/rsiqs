@@ -138,6 +138,18 @@ class FakeClient:
             raise ConnectionError("新浪分红接口不可用")
         return pd.DataFrame(rows, columns=["ex_date", "cash", "ratio"])
 
+    def zt_pool(self, d):
+        """涨停板池：默认一行；zt_empty=True 模拟收盘后数据源还没出当天数据。"""
+        self._hit("zt_pool")
+        cols = ["code", "name", "pct", "close", "amount", "turnover", "seal_amount",
+                "first_seal", "last_seal", "open_times", "boards", "industry"]
+        if getattr(self, "zt_empty", False):
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame([{"code": "600001", "name": self.name_map.get("600001", ""), "pct": 10.0,
+                              "close": 11.0, "amount": 1e8, "turnover": 5.0, "seal_amount": 1e7,
+                              "first_seal": "093000", "last_seal": "145500", "open_times": 1.0,
+                              "boards": 2.0, "industry": "测试"}], columns=cols)
+
 
 class FakeCache:
     """BarCache 替身：内存面板，按日期切片。"""
