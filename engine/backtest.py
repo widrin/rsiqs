@@ -64,8 +64,9 @@ class DayBars:
 
     def __init__(self, panel: dict[str, pd.DataFrame], names: dict[str, str]):
         self._names = names
+        # 面板截断到 end 后，晚于 end 上市的股票会是空表：它本来就没有任何一天能成交，直接跳过
         self._data = {code: (_ns(df.index.values), df[_COLS].to_numpy(dtype=float))
-                      for code, df in panel.items()}
+                      for code, df in panel.items() if len(df)}
         self._span = {code: (int(keys[0]), int(keys[-1])) for code, (keys, _) in self._data.items()}
         self._end = max((last for _, last in self._span.values()), default=-1)
 

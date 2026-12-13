@@ -210,6 +210,18 @@ def test_benchmark_counts_first_day():
     assert res.metrics["excess_ann"] == pytest.approx(flat.metrics["excess_ann"] - 0.1 / 9 * 252)
 
 
+def test_empty_frame_after_truncation_is_skipped():
+    """回测截断到 end 后，晚于 end 上市的新股是空表：不能报错，也不该被当成停牌以外的原因。"""
+    panel = _panel()
+    panel["600004"] = panel["600001"].iloc[:0]
+    index = DayBars(panel, NAMES)
+    assert "600004" not in index.get(DAYS[5])
+    assert index.gap("600004", DAYS[5]) == "missing"  # 面板里没有它的任何日线
+    res = run_backtest(BuyOnce(), panel, NAMES, CAL, DAYS[2], DAYS[10], BENCH, capital=100_000, max_picks=1)
+    assert [f.side for f in res.fills] == ["BUY"]
+    assert res.gaps == {}
+
+
 def test_gap_kinds_distinguish_suspension_from_missing_data():
     panel = _panel()
     panel["600002"] = panel["600002"].drop(IDX[4])  # 中间停牌一天
