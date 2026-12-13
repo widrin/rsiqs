@@ -59,6 +59,19 @@ def test_stop_loss_stats_aggregates_hold_pnl_and_forward(mod):
     assert f["up"] == pytest.approx(0.5)
 
 
+def test_by_exit_ranks_reasons_by_total_pnl(mod):
+    d0, d1 = date(2026, 1, 5), date(2026, 1, 9)
+    fills = [_fill(d0, "BUY", "600001", 10.0), _fill(d1, "SELL", "600001", 11.0, "止盈"),
+             _fill(d0, "BUY", "600002", 10.0), _fill(d1, "SELL", "600002", 9.0, "止损"),
+             _fill(d0, "BUY", "600003", 10.0), _fill(d1, "SELL", "600003", 10.5, "到期")]
+    rows = mod.by_exit(mod.pair_fills(fills))
+    assert [r["reason"] for r in rows] == ["止盈", "到期", "止损"]  # 按合计盈亏降序
+    assert rows[0]["win"] == 1.0 and rows[0]["mean"] == pytest.approx(0.10)
+    assert rows[2]["total"] == pytest.approx(-0.10)
+    assert rows[2]["win"] == 0.0
+    assert all(r["hold"] == 4 for r in rows)
+
+
 def test_only_stop_loss_sells_are_counted(mod):
     idx = pd.bdate_range("2026-01-05", periods=7)
     df = pd.DataFrame({"close": [10.0] * 7}, index=idx)

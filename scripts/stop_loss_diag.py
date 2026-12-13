@@ -1,14 +1,15 @@
 # scripts/stop_loss_diag.py
-"""止损诊断：把买入与止损卖出配对，统计持有天数、止损时的实际亏损，以及止损后 5/10 个交易日
-该股的走势——判断止损是"卖在坑里"还是替策略挡了下跌。（只读，需本地缓存）
+"""止损诊断 + 交易级期望分解：把买入与卖出配对，先看止损卖出后的走势（是否卖在坑里），
+再按卖出原因汇总每笔盈亏，回答"利润到底来自哪类出场"。（只读，需本地缓存）
 
     uv run python scripts/stop_loss_diag.py                    # 默认研究现任策略
     uv run python scripts/stop_loss_diag.py --horizons 5,10,20
 
 口径：
-- 配对按代码先进先出：broker 不允许对同一只股票加仓，所以每笔止损都能对上一笔买入。
-- 实际亏损 = 卖出成交价 / 买入成交价 - 1，已含双边滑点与费用前价格（不含佣金税费，便于和行情比）。
-- 后续走势 = 卖出日收盘 → 第 h 个交易日收盘，用该股自己的日线（停牌自动跳过），基准是卖出日收盘。
+- 配对按代码先进先出：broker 不允许对同一只股票加仓，所以每笔卖出都能对上一笔买入。
+- 单笔盈亏 = 卖出成交价 / 买入成交价 - 1，含双边滑点、不含佣金税费（便于和行情比）。
+- 期望分解是等权口径（每笔权重相同），未计交易成本；"合计"是该原因所有单笔盈亏的累加。
+- 后续走势 = 卖出日收盘 → 第 h 个交易日收盘，用该股自己的日线（停牌自动跳过）。
 - 只算 train / val；留出期数值按项目约定不外传。
 """
 import argparse
@@ -75,6 +76,24 @@ def stop_loss_stats(pairs, panel: dict[str, pd.DataFrame], horizons=(5, 10)) -> 
     }
 
 
+def by_exit(pairs) -> list[dict]:
+    """按卖出原因汇总每笔盈亏（等权、未计成本）：笔数、胜率、平均/中位盈亏、合计、平均持有天数。"""
+    acc: dict[str, dict] = {}
+    for b, s in pairs:
+        if b.price <= 0:
+            continue
+        pnl = s.price / b.price - 1
+        r = acc.setdefault(s.reason or "其他", {"n": 0, "win": 0, "pnls": [], "hold": []})
+        r["n"] += 1
+        r["win"] += pnl > 0
+        r["pnls"].append(pnl)
+        r["hold"].append((s.date - b.date).days)
+    rows = [{"reason": k, "n": v["n"], "win": v["win"] / v["n"],
+             "mean": statistics.fmean(v["pnls"]), "median": statistics.median(v["pnls"]),
+             "total": sum(v["pnls"]), "hold": statistics.fmean(v["hold"])} for k, v in acc.items()]
+    return sorted(rows, key=lambda r: -r["total"])
+
+
 def _pct(v: float) -> str:
     return "—" if v != v else f"{v:+.2%}"
 
@@ -86,8 +105,9 @@ def diag(name: str, deps, horizons=(5, 10), out=sys.stdout) -> int:
         start, end = SPLITS[key]
         end = end or calendar.last()
         res = run_backtest(strategy, panel, names, calendar, start, end, bench, industries=industries)
-        st = stop_loss_stats(pair_fills(res.fills), panel, horizons)
-        print(f"\n[{key}] {start} ~ {end}　止损 {st['n']} 笔", file=out)
+        pairs = pair_fills(res.fills)
+        st = stop_loss_stats(pairs, panel, horizons)
+        print(f"\n[{key}] {start} ~ {end}　成交 {len(res.fills)} 笔　止损 {st['n']} 笔", file=out)
         if not st["n"]:
             continue
         print(f"平均持有 {statistics.fmean(st['hold']):.1f} 自然日　"
@@ -98,6 +118,15 @@ def diag(name: str, deps, horizons=(5, 10), out=sys.stdout) -> int:
             up = "—" if v["up"] != v["up"] else f"{v['up']:.0%}"
             print(f"{f'{h} 日':<8}{v['n']:>6}{_pct(v['mean']):>9}{_pct(v['median']):>9}{up:>9}",
                   file=out)
+        rows = by_exit(pairs)
+        print(f"\n{'卖出原因':<6}{'笔数':>6}{'胜率':>7}{'平均盈亏':>10}{'中位盈亏':>10}"
+              f"{'合计':>9}{'平均持有':>9}", file=out)
+        for r in rows:
+            print(f"{r['reason']:<6}{r['n']:>6}{r['win']:>7.0%}{_pct(r['mean']):>10}"
+                  f"{_pct(r['median']):>10}{_pct(r['total']):>9}{r['hold']:>7.1f}日", file=out)
+        n_all = sum(r["n"] for r in rows)
+        print(f"全部 {n_all} 笔平均每笔 {_pct(sum(r['total'] for r in rows) / n_all if n_all else float('nan'))}"
+              "（等权，未计交易成本）", file=out)
     return 0
 
 
