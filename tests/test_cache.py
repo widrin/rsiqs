@@ -242,6 +242,20 @@ def test_industries_roundtrip_and_persistence(tmp_path):
     assert c2.industries() == {"600000": "银行"}
 
 
+def test_load_panel_drops_non_positive_prices(cache):
+    """前复权价被压到 0 的行按缺失处理：不进面板，也把昨收接到上一个有效收盘。"""
+    c, _ = cache
+    c.update(["600000"], date(2026, 1, 8))
+    with c.conn:
+        c.conn.execute("UPDATE bar_daily SET open=0, high=0, low=0, close=0 "
+                       "WHERE code='600000' AND date='2026-01-07'")
+    panel, _, _ = c.load_panel(["600000"], date(2026, 1, 6), date(2026, 1, 8))
+    df = panel["600000"]
+    assert df.index.tolist() == [pd.Timestamp("2026-01-06"), pd.Timestamp("2026-01-08")]
+    assert df["close"].tolist() == pytest.approx([10.6, 10.5])
+    assert df["prev_close"].tolist() == pytest.approx([10.2, 10.6])
+
+
 def test_load_panel_returns_industries_for_listed_codes(cache):
     c, _ = cache
     c.update(["600000"], date(2026, 1, 8))

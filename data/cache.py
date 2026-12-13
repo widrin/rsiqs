@@ -163,6 +163,12 @@ class BarCache:
                 continue
             df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("date"))).normalize()
             df = df.astype(float)
+            # 前复权价可能被数据源压到 0（累计分红超过价格，实测 44 只股票、1.1 万行）：那不是真实成交价，
+            # 留在面板里会让收益/均线/波动率算出 inf。按缺失处理（与停牌同口径），昨收取上一个有效收盘。
+            bad = (df[["open", "high", "low", "close"]] <= 0).any(axis=1)
+            if bad.any():
+                log.info("%s：丢弃 %d 行非正价格（前复权被压到 0）", code, int(bad.sum()))
+                df = df.loc[~bad]
             df["prev_close"] = df["close"].shift(1).fillna(df["open"])
             df = df.loc[pd.Timestamp(start):]
             if not df.empty:

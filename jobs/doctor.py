@@ -57,7 +57,8 @@ research 空转（exit 0 但无产出）；多个计划任务并发写同一个 
 
 
 def failed_jobs(store, days: int = LOOKBACK_DAYS, today: date | None = None) -> list[str]:
-    """最近 days 天的失败任务，按任务聚合："settle × 2（11-02, 11-03）"。"""
+    """最近 days 天的失败任务，按任务聚合："settle × 2（11-02, 11-03）：KeyError: ..."。
+    原因取自 kv（jobs 表只存状态；run_job 失败时写入 job_error:任务:日期）。"""
     today = today or common.today()
     since = (today - timedelta(days=days)).isoformat()
     rows = store.conn.execute(
@@ -65,7 +66,12 @@ def failed_jobs(store, days: int = LOOKBACK_DAYS, today: date | None = None) -> 
     agg: dict[str, list[str]] = {}
     for job, d in rows:
         agg.setdefault(job, []).append(d)
-    return [f"{job} × {len(ds)}（{', '.join(ds)}）" for job, ds in sorted(agg.items())]
+    out = []
+    for job, ds in sorted(agg.items()):
+        reason = store.kv_get(f"job_error:{job}:{ds[-1]}")
+        detail = f"：{reason['error']}" if isinstance(reason, dict) and reason.get("error") else ""
+        out.append(f"{job} × {len(ds)}（{', '.join(ds)}）{detail}")
+    return out
 
 
 def missing_bars(cache, codes: list[str], anchor: date) -> list[str]:
@@ -91,6 +97,18 @@ def repair_index(cache, client, anchor: date, symbol: str = common.INDEX_SYMBOL)
         return False
     cache.save_index(symbol, client.index_daily(symbol))
     return True
+
+
+def non_positive_prices(cache, limit: int = 5) -> str | None:
+    """前复权价被数据源压到 0 的股票（累计分红超过价格）：面板里已按缺失处理，这里只提示影响面。"""
+    rows = cache.conn.execute(
+        "SELECT code, COUNT(*) FROM bar_daily WHERE close<=0 OR open<=0 OR high<=0 OR low<=0 "
+        "GROUP BY code ORDER BY COUNT(*) DESC").fetchall()
+    if not rows:
+        return None
+    codes = [c for c, _ in rows]
+    return (f"{len(rows)} 只股票共 {sum(n for _, n in rows)} 行非正价格（前复权被压到 0，已按缺失处理），"
+            f"最多：{', '.join(codes[:limit])}{' 等' if len(codes) > limit else ''}")
 
 
 def source_health(log_path: Path, today: date | None = None) -> str | None:
@@ -176,6 +194,9 @@ def health_check(settings, store, client, cache, calendar, now: datetime) -> dic
     health = source_health(settings.root / "logs" / "jobs.log", today=now.date())
     if health:
         notes.append(health)
+    zero = non_positive_prices(cache)
+    if zero:
+        notes.append(zero)
     return {"anchor": anchor, "issues": issues, "repaired": repaired, "notes": notes}
 
 

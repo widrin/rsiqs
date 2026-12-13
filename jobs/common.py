@@ -121,6 +121,16 @@ class JobFailed(Exception):
     """任务失败，但具体原因已由任务内部推送过告警：只记 error，不再重复告警。"""
 
 
+def _record_failure(store: Store, job: str, d: date, e: BaseException) -> None:
+    """把失败摘要写进 kv（jobs 表只存状态）：doctor 与看板据此显示原因。写不进去不影响主流程。"""
+    try:
+        store.kv_set(f"job_error:{job}:{d.isoformat()}",
+                     {"ts": datetime.now().isoformat(timespec="seconds"),
+                      "error": f"{type(e).__name__}: {e}"[:500]})
+    except Exception:  # noqa: BLE001 — 记录失败原因本身失败时只写日志
+        log.warning("记录 %s %s 的失败原因时出错", job, d)
+
+
 def run_job(job: str, d: date, fn, store: Store, notifier, force: bool = False, lock: bool = True) -> bool:
     """幂等执行：已成功则跳过（返回 True）；成功标记 ok；异常标记 error 并告警（返回 False）。
 
@@ -142,6 +152,7 @@ def run_job(job: str, d: date, fn, store: Store, notifier, force: bool = False, 
         except JobFailed as e:
             log.error("job %s %s failed: %s", job, d, e)  # 内部已告警过，这里只补状态
             try:
+                _record_failure(store, job, d, e)
                 store.mark_job(job, d, "error")
             except Exception as ne:  # noqa: BLE001
                 log.error("recording failure of %s %s failed: %s", job, d, ne)
@@ -149,6 +160,7 @@ def run_job(job: str, d: date, fn, store: Store, notifier, force: bool = False, 
         except Exception as e:  # noqa: BLE001 — 任务边界统一兜底
             log.error("job %s %s failed: %s\n%s", job, d, e, traceback.format_exc())
             try:
+                _record_failure(store, job, d, e)
                 store.mark_job(job, d, "error")
                 key = f"job_alerted:{job}:{d.isoformat()}:{today().isoformat()}"
                 if not store.kv_get(key) and notifier.send_text(format_alert(

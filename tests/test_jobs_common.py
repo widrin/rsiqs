@@ -45,6 +45,8 @@ def test_run_job_error_marks_error_and_alerts():
     assert len(notifier.sent) == 1
     assert "premarket_scan" in str(notifier.sent[0])
     assert "数据源挂了" in str(notifier.sent[0])
+    # 失败原因落 kv：doctor 与看板据此显示，不用翻日志
+    assert store.kv_get(f"job_error:premarket_scan:{D.isoformat()}")["error"] == "RuntimeError: 数据源挂了"
     # 失败后可重试
     assert run_job("premarket_scan", D, lambda: None, store, notifier) is True
     assert store.job_done("premarket_scan", D)
@@ -61,6 +63,7 @@ def test_run_job_failed_exception_marks_error_without_duplicate_alert():
         "SELECT status FROM jobs WHERE job='research' AND d=?", (D.isoformat(),)).fetchone()
     assert row[0] == "error"  # 不能记 ok
     assert notifier.sent == []  # agents.research 已经推过具体告警
+    assert "integrity_failed" in store.kv_get(f"job_error:research:{D.isoformat()}")["error"]
 
 
 def test_run_job_skips_while_another_process_holds_the_lock(tmp_path, monkeypatch):

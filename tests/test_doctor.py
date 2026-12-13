@@ -78,6 +78,19 @@ def test_failed_jobs_groups_and_counts(env):
     assert failed_jobs(env.store, today=NOW.date()) == ["review × 1（2026-01-08）", "settle × 2（2026-01-07, 2026-01-08）"]
     # days=1：since = 今天-1，含 01-07 的失败
     assert failed_jobs(env.store, days=1, today=NOW.date()) == ["review × 1（2026-01-08）", "settle × 2（2026-01-07, 2026-01-08）"]
+    # 失败原因从 kv 读出来（run_job 失败时写入，jobs 表只有状态）
+    env.store.kv_set("job_error:settle:2026-01-08", {"ts": "2026-01-08T17:00:00", "error": "DataError: 指数未更新"})
+    assert failed_jobs(env.store, today=NOW.date())[-1] == (
+        "settle × 2（2026-01-07, 2026-01-08）：DataError: 指数未更新")
+
+
+def test_non_positive_prices_reported(env):
+    assert doctor.non_positive_prices(env.cache) is None  # 空库不提示
+    with env.cache.conn:
+        env.cache.conn.execute(
+            "INSERT INTO bar_daily VALUES ('600000','2026-01-07',0,0,0,0,1000,1e6)")
+    note = doctor.non_positive_prices(env.cache)
+    assert note and "600000" in note and "1 行" in note
 
 
 def test_missing_bars_and_repair(env):
