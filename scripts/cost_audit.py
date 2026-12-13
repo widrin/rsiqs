@@ -48,6 +48,22 @@ def by_year(fills, nav: pd.Series) -> list[dict]:
     return rows
 
 
+def by_reason(fills) -> list[dict]:
+    """按卖出原因（到期/止损/止盈）汇总笔数、成交额与成本；买入单合并为"买入"一组。
+    成本 = 佣金税费 + 成交额 × 滑点假设，用来回答换手成本究竟花在哪类卖出上。"""
+    acc: dict[str, dict] = {}
+    for f in fills:
+        key = f.reason if f.side == "SELL" else "买入"
+        r = acc.setdefault(key, {"side": f.side, "count": 0, "notional": 0.0, "fee": 0.0})
+        r["count"] += 1
+        r["notional"] += f.qty * f.price
+        r["fee"] += f.fee
+    total = sum(r["notional"] for r in acc.values()) or 1.0
+    rows = [{"reason": k, **r, "share": r["notional"] / total,
+             "cost": r["fee"] + r["notional"] * SLIP_BPS / 10_000} for k, r in acc.items()]
+    return sorted(rows, key=lambda r: -r["notional"])
+
+
 def summary(rows: list[dict], ann_return: float) -> dict:
     """年均成本按各年成本的算术均值（含不完整年份，量级判断足够）。"""
     cost = sum(r["total"] for r in rows) / len(rows) if rows else 0.0
@@ -72,6 +88,11 @@ def audit(name: str, deps, out=sys.stdout) -> int:
                   f"{r['fee']:>10.2%}{r['slip']:>10.2%}{r['total']:>10.2%}", file=out)
         print(f"年均成本 {s['cost']:.2%}（含滑点估算）　毛年化 ≈ {s['gross']:.2%}"
               f"　成本占净收益 {s['share']:.0%}", file=out)
+        reasons = by_reason(res.fills)
+        total_cost = sum(r["cost"] for r in reasons) or 1.0
+        print(f"\n{'卖出原因':<6}{'笔数':>8}{'成交额占比':>12}{'成本占比':>10}", file=out)
+        for r in reasons:
+            print(f"{r['reason']:<6}{r['count']:>8}{r['share']:>12.1%}{r['cost'] / total_cost:>10.1%}", file=out)
     return 0
 
 

@@ -21,10 +21,10 @@ def mod():
     return m
 
 
-def _fill(d, side, qty, price, fee):
+def _fill(d, side, qty, price, fee, reason="测试"):
     from engine.types import Fill
 
-    return Fill(date=d, code="600001", side=side, qty=qty, price=price, fee=fee, reason="测试")
+    return Fill(date=d, code="600001", side=side, qty=qty, price=price, fee=fee, reason=reason)
 
 
 def test_by_year_costs_are_shares_of_average_nav(mod):
@@ -50,6 +50,18 @@ def test_by_year_splits_years_separately(mod):
     rows = mod.by_year(fills, nav)
     assert [r["year"] for r in rows] == [2025, 2026]
     assert rows[1]["turnover"] == pytest.approx(1_200 / 200_000)  # 用当年的平均净值做分母
+
+
+def test_by_reason_groups_sells_and_counts_cost(mod):
+    fills = [_fill(date(2025, 12, 30), "BUY", 100, 10.0, 5.0),
+             _fill(date(2025, 12, 31), "SELL", 100, 12.0, 6.0, "止盈"),
+             _fill(date(2025, 12, 31), "SELL", 100, 8.0, 4.0, "止损")]
+    rows = mod.by_reason(fills)
+    assert [r["reason"] for r in rows] == ["止盈", "买入", "止损"]  # 按成交额降序
+    buy = rows[1]
+    assert buy["count"] == 1 and buy["share"] == pytest.approx(1_000 / 3_000)
+    assert buy["cost"] == pytest.approx(5.0 + 1_000 * 0.001)
+    assert sum(r["share"] for r in rows) == pytest.approx(1.0)
 
 
 def test_summary_adds_cost_back_to_gross_return(mod):
