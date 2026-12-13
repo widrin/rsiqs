@@ -122,8 +122,11 @@ def diag(name: str, deps, horizons=(5, 10), out=sys.stdout) -> int:
         print(f"\n{'卖出原因':<6}{'笔数':>6}{'胜率':>7}{'平均盈亏':>10}{'中位盈亏':>10}"
               f"{'合计':>9}{'平均持有':>9}", file=out)
         for r in rows:
+            total = f"{r['total'] * 100:+.0f}pt"
             print(f"{r['reason']:<6}{r['n']:>6}{r['win']:>7.0%}{_pct(r['mean']):>10}"
-                  f"{_pct(r['median']):>10}{_pct(r['total']):>9}{r['hold']:>7.1f}日", file=out)
+                  f"{_pct(r['median']):>10}{total:>10}{r['hold']:>7.1f}日", file=out)
+        print("（合计是单笔盈亏的累加，单位百分点；止盈盈亏由目标价规则决定，"
+              "100% 胜率不代表选股能力）", file=out)
         n_all = sum(r["n"] for r in rows)
         print(f"全部 {n_all} 笔平均每笔 {_pct(sum(r['total'] for r in rows) / n_all if n_all else float('nan'))}"
               "（等权，未计交易成本）", file=out)
