@@ -117,10 +117,23 @@ uv run python -m jobs.premarket_final  # 竞价定稿 + 推送
 uv run python -m jobs.monitor          # 盘中监控（前台常驻，Ctrl+C 结束）
 uv run python -m jobs.research         # 研究循环（耗时较长）
 uv run python -m jobs.doctor           # 系统体检（每日 07:30 由 RSIQS_doctor 触发，也可手动跑）
+uv run python -m jobs.report           # 绩效报告：每个账户一份 quantstats tearsheet（写 reports/）
 ```
 
 `jobs.doctor` 会检查近期失败任务、锚定日缺失 K 线（自动增量回填）、指数缺口、数据源限流日志、
 研究空转、`engine/` 完整性，未修复的问题交给 LLM 出根因假设与修复建议后推送到企业微信。
+
+### 本地看板（只读，不参与日常调度）
+
+```powershell
+uv run streamlit run jobs/dashboard.py      # 浏览器打开 http://localhost:8501
+```
+
+看板直接读 sqlite：净值曲线（起点归一）、账户指标、当前持仓、最近推荐、策略试验，以及当前行情状态。
+净值与指标来自 `engine.metrics` 的口径（与日报、评估器一致），页面不自己算第二套数；只读连接，不写库。
+
+`jobs.report` 生成的是完整版 tearsheet（月度热力、回撤区间、滚动夏普、Sortino/Calmar、相对沪深300 的对比），
+按账户输出到 `reports/tearsheet_<账户>.html`，收益日不足 20 天的账户跳过（样本太短的年化没有意义）。
 
 周六研究任务还会读取 docs/system_optimization_memory.md，复用 ARK_API_KEY、LLM_BASE_URL 和 ARK_MODEL，
 分析任务状态、策略试验与日志尾部，生成一次小补丁。补丁通过全量测试和完整性校验后自动 commit，
@@ -133,7 +146,7 @@ agents/      LLM 调用与提示词编排（盘前、复盘、研究、体检）
 data/        akshare 客户端与本地 K 线缓存
 engine/      锁定区：撮合、账本、日历、指标、回测、评估器、完整性校验
 strategies/  量化策略（现任 + 候选）
-jobs/        各时间点入口脚本（计划任务调用）
+jobs/        各时间点入口脚本（计划任务调用）与手动工具（report、dashboard）
 notify/      企业微信推送与消息格式
 playbook/    盘前/复盘 system prompt 与 active/candidate 配置
 scripts/     冒烟脚本、服务控制（service.ps1）与计划任务安装/卸载
@@ -149,6 +162,7 @@ docs/plans/  设计文档与实施计划
 | `data/em_cooldown.json` | 东财熔断状态（跨任务共享的冷却期，可删；删除后下次失败会重新计时） |
 | `data/cache/` | 前复权/不复权日线、指数、分红、股票名称（可删，重跑 `bootstrap` 重建） |
 | `logs/jobs.log` | 所有任务、LLM、推送的日志 |
+| `reports/` | `jobs.report` 生成的 tearsheet（可删，重跑生成） |
 | `logs/locks/` | 任务互斥锁文件 |
 | `playbook/active.json`、`playbook/candidate.json` | 现任/候选 playbook |
 | `.integrity/manifest.json` | `engine/` 哈希清单 |
