@@ -45,13 +45,19 @@ def per_trade(pairs, slip_bps: float = SLIP_BPS) -> dict:
             "pnl": weighted, "net": weighted - cost}
 
 
-def sensitivity(rows: list[dict], ann_return: float, bps_list=BPS_GRID) -> list[dict]:
-    """把年均成本按不同滑点假设重算（佣金税费不随滑点变）。"""
+def sensitivity(rows: list[dict], ann_return: float, bps_list=BPS_GRID,
+                base_bps: float = SLIP_BPS) -> list[dict]:
+    """不同滑点假设下的年均成本，以及相对 10bps 基准回测调整后的净年化。
+    回测净值已含 10bps 滑点，所以真实净年化 = 回测净年化 +（基准成本 − 该假设成本）。"""
+    def cost_at(bps: float) -> float:
+        return (sum(r["fee"] + r["turnover"] * bps / 10_000 for r in rows) / len(rows)
+                if rows else 0.0)
+
+    base = cost_at(base_bps)
     out = []
     for bps in bps_list:
-        cost = (sum(r["fee"] + r["turnover"] * bps / 10_000 for r in rows) / len(rows)
-                if rows else 0.0)
-        out.append({"bps": bps, "cost": cost, "gross": ann_return + cost})
+        cost = cost_at(bps)
+        out.append({"bps": bps, "cost": cost, "net": ann_return + (base - cost)})
     return out
 
 
@@ -73,11 +79,10 @@ def probe(name: str, deps, target_cost: float = 0.03, out=sys.stdout) -> int:
               f"　双边成交额 {turnover:.1f}x/年", file=out)
         print(f"单笔往返成本 {pt['cost']:.2%}　金额加权单笔盈亏 {pt['pnl']:+.2%}"
               f"　扣成本净 {pt['net']:+.2%}", file=out)
-        print(f"\n{'滑点假设':<10}{'年均成本':>10}{'毛年化':>9}{'净年化(近似)':>14}", file=out)
+        print(f"\n{'滑点假设':<10}{'年均成本':>10}{'净年化(相对10bps)':>18}", file=out)
         for s in sensitivity(rows, m["ann_return"]):
             label = f"{s['bps']:.0f}bps"
-            print(f"{label:<10}{s['cost']:>10.2%}{s['gross']:>9.2%}{s['gross'] - s['cost']:>14.2%}",
-                  file=out)
+            print(f"{label:<10}{s['cost']:>10.2%}{s['net']:>18.2%}", file=out)
         # 压到目标成本需要的年笔数：单笔成本占净值 = 单笔金额占比 × 单笔往返成本
         amount_ratio = pt["notional"] / pt["n"] / float(res.nav.mean())
         need = target_cost / (amount_ratio * pt["cost"]) if amount_ratio * pt["cost"] > 0 else 0.0

@@ -43,12 +43,13 @@ def test_per_trade_handles_empty(mod):
     assert pt["n"] == 0 and pt["cost"] != pt["cost"]  # NaN
 
 
-def test_sensitivity_scales_only_slippage(mod):
+def test_sensitivity_adjusts_net_from_10bps_baseline(mod):
     rows = [{"fee": 0.02, "turnover": 20.0}, {"fee": 0.02, "turnover": 20.0}]
     out = mod.sensitivity(rows, ann_return=0.10, bps_list=(5.0, 10.0))
     assert out[0]["cost"] == pytest.approx(0.03)   # 2% + 20x × 5bps
     assert out[1]["cost"] == pytest.approx(0.04)   # 2% + 20x × 10bps
-    assert out[1]["gross"] == pytest.approx(0.14)
+    assert out[1]["net"] == pytest.approx(0.10)    # 基准假设下等于回测净年化
+    assert out[0]["net"] == pytest.approx(0.11)    # 滑点更低 → 净年化上调基准成本差
 
 
 def test_probe_prints_cost_table(mod, monkeypatch):
