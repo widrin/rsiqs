@@ -155,6 +155,7 @@ class BarCache:
         """panel[code]：DatetimeIndex 升序，列 open high low close volume amount prev_close。
         返回 (panel, names, industries)，industries 为 code→申万一级行业名（无记录的代码缺省）。"""
         panel: dict[str, pd.DataFrame] = {}
+        dropped_rows: dict[str, int] = {}
         for code in codes:
             df = pd.read_sql_query(
                 "SELECT date, open, high, low, close, volume, amount FROM bar_daily "
@@ -167,12 +168,16 @@ class BarCache:
             # 留在面板里会让收益/均线/波动率算出 inf。按缺失处理（与停牌同口径），昨收取上一个有效收盘。
             bad = (df[["open", "high", "low", "close"]] <= 0).any(axis=1)
             if bad.any():
-                log.info("%s：丢弃 %d 行非正价格（前复权被压到 0）", code, int(bad.sum()))
+                dropped_rows[code] = int(bad.sum())
                 df = df.loc[~bad]
             df["prev_close"] = df["close"].shift(1).fillna(df["open"])
             df = df.loc[pd.Timestamp(start):]
             if not df.empty:
                 panel[code] = df
+        if dropped_rows:
+            total = sum(dropped_rows.values())
+            sample = ", ".join(f"{code}:{count}" for code, count in sorted(dropped_rows.items(), key=lambda item: -item[1])[:12])
+            log.info("dropped non-positive adjusted-price rows: codes=%d rows=%d sample=%s", len(dropped_rows), total, sample)
         known = dict(self.conn.execute("SELECT code, name FROM bar_names"))
         names = {code: known.get(code, "") for code in panel}
         industries = self.industries()

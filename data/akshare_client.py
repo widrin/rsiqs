@@ -130,9 +130,13 @@ def with_retry(fn, *args, attempts=3, wait=2.0, **kwargs):
             return fn(*args, **kwargs)
         except Exception as e:  # noqa: BLE001 - 网络库异常类型繁杂
             log.warning("%s 第 %d/%d 次失败: %s", getattr(fn, "__name__", fn), i + 1, attempts, e)
-            if i == attempts - 1:
+            message = str(e).lower()
+            rate_limited = any(term in message for term in (
+                "临时限流", "请求过于频繁", "访问频率", "too many requests", "rate limit", "rate limited", "429",
+            ))
+            if rate_limited or i == attempts - 1:
                 raise
-            time.sleep(wait)
+            time.sleep(wait * (2 ** i) + random.uniform(0, min(wait, 1.0)))
 
 
 def _pick(df: pd.DataFrame, mapping: dict[str, str], what: str) -> pd.DataFrame:

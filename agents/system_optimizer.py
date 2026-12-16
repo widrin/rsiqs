@@ -1,6 +1,7 @@
 """周末系统级自优化：用现有 LLM 生成小步补丁，验证后提交并尽力推送。"""
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 import sys
@@ -66,7 +67,33 @@ def _context(settings: Settings, store: Store) -> str:
         f"{row['ts']} {row['strategy']} train={row['train_sharpe']} val={row['val_sharpe']} gate={row['gate_pass']} holdout={row['holdout_pass']}"
         for row in trials
     ) or "暂无试验记录"
-    return f"日期：{date.today().isoformat()}\n长期反馈：\n{memory}\n任务：\n{job_text or '暂无'}\n试验：\n{trial_text}\n日志：\n{logs or '暂无'}"[-60_000:]
+    scans = store.conn.execute(
+        "SELECT d, context FROM candidates WHERE d >= ? ORDER BY d DESC LIMIT 20",
+        (date.today().replace(day=1).isoformat(),),
+    ).fetchall()
+    scan_rows = []
+    for day, raw in scans:
+        try:
+            context = json.loads(raw)
+            diag = context.get("scan_diagnostics", {})
+            strategy = diag.get("strategy") or {}
+            if strategy.get("reason") == "drawdown_stop" or not context.get("picks"):
+                scan_rows.append(
+                    f"{day}: available={diag.get('available')}/{diag.get('universe')}, "
+                    f"reason={strategy.get('reason')}, breadth={strategy.get('breadth')}, "
+                    f"market_return_20d={strategy.get('market_return_20d')}, "
+                    f"median_drawdown={strategy.get('median_drawdown')}, "
+                    f"thresholds={strategy.get('dd_slow')}/{strategy.get('dd_stop')}"
+                )
+        except (TypeError, ValueError):
+            continue
+    counts = store.conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN gate_pass=0 THEN 1 ELSE 0 END), 0) "
+        "FROM trials WHERE substr(ts, 1, 10) >= ?",
+        (date.today().replace(day=1).isoformat(),),
+    ).fetchone()
+    scan_text = "\n".join(scan_rows) or "近期无连续空仓或风控拦截记录"
+    return (f"日期：{date.today().isoformat()}\n长期反馈：\n{memory}\n任务：\n{job_text or '暂无'}\n盘前扫描摘要：\n{scan_text}\n本月试验未过门槛：{counts[1]}/{counts[0]}\n最近试验：\n{trial_text}\n日志：\n{logs or '暂无'}")[-60_000:]
 
 
 def _patch_paths(patch: str) -> list[str]:
@@ -137,7 +164,9 @@ def run_system_optimization(settings: Settings, store: Store, notifier, llm=None
         result["pushed"] = git_push()
         return result
     except Exception as exc:
-        subprocess.run(["git", "reset", "--hard", "HEAD"], cwd=root, capture_output=True)
+        subprocess.run(
+            ["git", "apply", "-R", "--whitespace=nowarn", "-"], cwd=root,
+            input=patch, text=True, capture_output=True)
         result["status"] = "validation_failed"
         log.warning("system optimization rolled back: %s", exc)
         return result

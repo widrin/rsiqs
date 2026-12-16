@@ -32,7 +32,7 @@ def test_with_retry_succeeds_after_failures(no_sleep):
 
     assert with_retry(flaky, 1, y=2, attempts=3, wait=1.5) == 3
     assert len(calls) == 3
-    assert no_sleep == [1.5, 1.5]
+    assert len(no_sleep) == 2 and no_sleep[0] >= 1.5 and no_sleep[1] >= 3.0
 
 
 def test_with_retry_reraises_last_error(no_sleep):
@@ -145,12 +145,12 @@ def test_em_ban_is_persisted_and_shared_across_processes(monkeypatch, tmp_path, 
     fake_ak(monkeypatch, stock_zh_a_hist=em_fail, stock_zh_a_daily=lambda **kw: SINA_RAW)
     ban = tmp_path / "em_cooldown.json"
     AkClient(wait=0, ban_path=ban).daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
-    assert len(calls) == 3
+    assert len(calls) == 1
     state = json.loads(ban.read_text(encoding="utf-8"))
     assert state["fails"] >= akc.EM_FAIL_LIMIT and state["until"] > akc.time.time()
 
     AkClient(wait=0, ban_path=ban).daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))
-    assert len(calls) == 3  # 另一个进程从文件读到冷却期，也不再打东财
+    assert len(calls) == 1  # 另一个进程从文件读到冷却期，也不再打东财
 
 
 def test_em_success_clears_persisted_failure_count(monkeypatch, tmp_path, no_sleep):
@@ -176,9 +176,9 @@ def test_daily_bars_breaker_skips_em_until_cooldown_ends(monkeypatch, no_sleep):
             stock_zh_a_daily=lambda **kw: SINA_RAW)
     c = AkClient(wait=0)
     c.daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))  # with_retry 3 次全失败即触发熔断
-    assert len(calls) == 3 and c._em_skip_until > akc.time.time()
+    assert len(calls) == 1 and c._em_skip_until > akc.time.time()
     c.daily_bars("600000", date(2026, 1, 5), date(2026, 1, 6))  # 冷却期内：不再打东财
-    assert len(calls) == 3
+    assert len(calls) == 1
 
     c._em_skip_until = 0.0  # 模拟冷却结束，东财已恢复
     fake_ak(monkeypatch, stock_zh_a_hist=lambda **kw: pd.DataFrame({
