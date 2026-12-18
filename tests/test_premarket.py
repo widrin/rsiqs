@@ -196,6 +196,18 @@ def test_scan_saves_top_candidates_and_context():
     json.dumps(ctx)  # 可序列化
 
 
+def test_scan_saves_independent_shadow_candidates(monkeypatch):
+    store, ak, cache, strategy = Store(":memory:"), FakeAk(), FakeCache(), FakeStrategy()
+    shadow_pick = qpick("600000")
+    monkeypatch.setattr(premarket.SHADOW_STRATEGY, "select", lambda view: [shadow_pick])
+    premarket.scan(D, settings(), store, cache, ak, strategy, CAL)
+    shadow, context = premarket._scan_for_kind(D, store, "candidate")
+    active, _ = premarket._scan_for_kind(D, store, "active")
+    assert [pick.code for pick in active] != [pick.code for pick in shadow]
+    assert len(shadow) == 1 and shadow[0].weight == pytest.approx(0.05)
+    assert context["scan_diagnostics"]["strategy"] == "gap_reversal_liquid_2612"
+
+
 def test_scan_tolerates_news_failure():
     ak = FakeAk()
 

@@ -31,6 +31,8 @@ def env(tmp_path, monkeypatch):
     def fake_scan(d, settings, store, cache, client, strategy, calendar):
         calls.append(("scan", d, strategy.name))
         store.save_candidates(d, list(scan_picks), {})
+        store.kv_set(f"shadow_candidates:{d.isoformat()}", {
+            "picks": [pick.to_dict() for pick in scan_picks], "context": {}})
         return list(scan_picks)
 
     def fake_analyze(d, settings, store, llm, deadline=None, now=None):

@@ -60,7 +60,9 @@ def test_two_trading_days_full_cycle(world):
         cands, _ = store.load_candidates(day)
         plan = store.kv_get(f"plan:{day.isoformat()}:active")
         assert cands and plan and {p["code"] for p in plan["picks"]} == {p.code for p in cands}
-        assert store.kv_get(f"plan:{day.isoformat()}:candidate")
+        shadow = store.kv_get(f"shadow_candidates:{day.isoformat()}")
+        candidate_plan = store.kv_get(f"plan:{day.isoformat()}:candidate")
+        assert bool(candidate_plan) == bool(shadow["picks"])
         assert not any("盘前分析未完成" in m for m in notifier.sent)
 
         n0, slept = len(notifier.sent), []
@@ -70,7 +72,9 @@ def test_two_trading_days_full_cycle(world):
         assert recs and meta["llm_reviewed"] is True  # 不再截断 max_picks（推荐独立于模拟盘资金）
         pushed = notifier.sent[n0:]
         assert len(pushed) == 1 and all(p.code in pushed[0] for p in recs)  # 只推 h:active
-        assert store.load_recommendation(day, "h:candidate") is not None
+        shadow_recs, _ = store.load_recommendation(day, "h:candidate")
+        assert len(shadow_recs) <= 1
+        assert not any(p.code in pushed[0] and p.code not in {x.code for x in recs} for p in shadow_recs)
 
         assert settle.main(now=at(day, 15, 35)) == [day]
         assert world["sent_at_settle"][day] > n0               # 推送发生在结算之前
@@ -91,8 +95,9 @@ def test_two_trading_days_full_cycle(world):
     cand, active = pb.load("candidate"), pb.load("active")
     assert any("高开" in r["text"] for r in cand["rules"])    # 候选 playbook 已更新
     assert active["rules"] == [] and active["version"] == 1   # 未满 10 个交易日，不发布
-    assert {"analyze:active", "analyze:candidate", "auction:active", "auction:candidate",
-            "review"} <= set(llm.purposes)
+    assert {"analyze:active", "auction:active", "review"} <= set(llm.purposes)
+    if any(world["store"].kv_get(f"shadow_candidates:{d.isoformat()}")["picks"] for d in dates[101:103]):
+        assert {"analyze:candidate", "auction:candidate"} <= set(llm.purposes)
 
 
 def test_relay_outage_degrades_to_quant_and_still_reports(world):

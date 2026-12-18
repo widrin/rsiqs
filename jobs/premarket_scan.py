@@ -53,7 +53,9 @@ def main(now: datetime | None = None) -> bool:
         status.update(analyze_all(d, settings, store, now + timedelta(seconds=_time.monotonic() - t0)))
 
     ok = common.run_job("premarket_scan", d, job, store, notifier)
-    failed = sorted(k for k, done in status.items() if not done and k != "skipped")
+    shadow = store.kv_get(f"shadow_candidates:{d.isoformat()}") or {"picks": []}
+    failed = sorted(k for k, done in status.items()
+                    if not done and k != "skipped" and (k != "candidate" or shadow["picks"]))
     cands = store.load_candidates(d)
     if status and cands is not None and not cands[0]:  # 本次扫描完成但现任策略一只都没选出来
         notifier.send_text(format_alert("盘前没有候选", f"现任量化策略 {common.incumbent_strategy(store)} 今天"

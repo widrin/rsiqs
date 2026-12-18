@@ -27,6 +27,7 @@ from engine.store import Store
 from engine.types import Pick
 from jobs import common as _common
 from notify.format import format_recommendation
+from strategies.gap_reversal_liquid_2612 import STRATEGY as SHADOW_STRATEGY
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +162,21 @@ def scan(d: dt.date, settings: Settings, store: Store, cache: BarCache, client: 
     panel, names, industries = cache.load_panel(codes, asof - dt.timedelta(days=HISTORY_DAYS), asof)
     view = DataView(panel, names, asof, industries=industries)
     picks = strategy.select(view)[:CANDIDATE_COUNT]
+    shadow_picks = [replace(pick, weight=0.05) for pick in SHADOW_STRATEGY.select(view)[:1]]
+    shadow_context = {
+        "news": _jsonable(_safe(lambda: client.news_global(NEWS_LIMIT), [])) if shadow_picks else [],
+        "notices": (_notices(client, [asof + dt.timedelta(days=k) for k in range((d - asof).days + 1)],
+                              [pick.code for pick in shadow_picks]) if shadow_picks else []),
+        "stock_news": {pick.code: _jsonable(_safe(lambda pick=pick: client.stock_news(
+            pick.code, limit=STOCK_NEWS_LIMIT), [])[:STOCK_NEWS_LIMIT]) for pick in shadow_picks},
+        "stats": {pick.code: _stats(view, pick.code) for pick in shadow_picks},
+        "scan_diagnostics": {"asof": asof.isoformat(), "strategy": SHADOW_STRATEGY.name,
+                             "reason": "independent_shadow" if shadow_picks else "no_pick"},
+    }
+    store.kv_set(f"shadow_candidates:{d.isoformat()}", {
+        "picks": [pick.to_dict() for pick in shadow_picks], "context": shadow_context})
+    log.info("shadow scan %s: %d candidates; strategy=%s; cap=5%%", d, len(shadow_picks),
+             SHADOW_STRATEGY.name)
     diagnostics = getattr(strategy, "last_diagnostics", None)
     cand = [p.code for p in picks]
     context = {
@@ -355,15 +371,26 @@ def _auction_prompt(d: dt.date, plan: PremarketPlan, prelim: list[Pick], ctx: di
 
 # ---------- 08:30 深度分析 ----------
 
+def _scan_for_kind(d: dt.date, store: Store, playbook_kind: str) -> tuple[list[Pick], dict]:
+    if playbook_kind == "active":
+        return _load_candidates(d, store)
+    if playbook_kind != "candidate":
+        raise ValueError(f"unknown playbook kind: {playbook_kind}")
+    shadow = store.kv_get(f"shadow_candidates:{d.isoformat()}")
+    if shadow is None:
+        return _load_candidates(d, store)
+    return [Pick.from_dict(row) for row in shadow["picks"]], shadow["context"]
+
+
 def analyze(d: dt.date, settings: Settings, store: Store, llm: LLM, playbook_kind: str,
             timeout: float = ANALYZE_TIMEOUT) -> PremarketPlan | None:
     """为每只候选给出 keep/veto、价位与竞价条件，存入 kv。任何异常都记录日志并返回 None。"""
     try:
-        cands, ctx = _load_candidates(d, store)
+        cands, ctx = _scan_for_kind(d, store, playbook_kind)
         if not cands:  # 策略当天一只都没选出来：不花深度分析的钱
             log.info("premarket analyze %s: no candidates", playbook_kind)
             return None
-        snapshot = _account_snapshot(store, _common.ACTIVE_ACCOUNT, d)
+        snapshot = _account_snapshot(store, f"h:{playbook_kind}", d)
         raw = llm.parse(purpose=f"analyze:{playbook_kind}", system=playbook.load_prompt("premarket"),
                         user=_analyze_prompt(d, playbook.load(playbook_kind), cands, ctx, snapshot),
                         schema=PremarketPlan, timeout=timeout)
@@ -497,9 +524,10 @@ def _rule_result(settings: Settings, plan: PremarketPlan | None, cands: list[Pic
 
 
 def finalize(d: dt.date, settings: Settings, store: Store, llm: LLM, client: AkClient, playbook_kind: str,
-             timeout: float = AUCTION_TIMEOUT, spot: pd.DataFrame | None = None) -> tuple[list[Pick], bool, str]:
+             timeout: float = AUCTION_TIMEOUT, spot: pd.DataFrame | None = None,
+             candidates: list[Pick] | None = None, context: dict | None = None) -> tuple[list[Pick], bool, str]:
     """返回 (picks, llm_reviewed, market_view)。spot=None 时自行拉取快照；传入空表表示竞价数据缺失。"""
-    cands, ctx = _load_candidates(d, store)
+    cands, ctx = _scan_for_kind(d, store, playbook_kind) if candidates is None else (candidates, context or {})
     plan = load_plan(store, d, playbook_kind)
     if spot is None:
         spot = _safe(lambda: client.spot([p.code for p in cands]), None)
@@ -556,13 +584,20 @@ def run_final(d: dt.date, settings: Settings, store: Store, llm: LLM, client: Ak
               calendar: TradingCalendar) -> None:
     """09:25 定稿：拉一次快照，两路并发 finalize；FINAL_DEADLINE 内没完成的那一路用确定性结果。只推送 h:active。"""
     deadline = time.monotonic() + FINAL_DEADLINE
-    cands, ctx = _load_candidates(d, store)  # 没有候选直接抛错，由 run_job 告警
+    cands, ctx = _load_candidates(d, store)  # 没有主扫描结果直接抛错，由 run_job 告警
+    shadow_cands, shadow_ctx = _scan_for_kind(d, store, "candidate")
+    scans = {"active": (cands, ctx), "candidate": (shadow_cands, shadow_ctx)}
     plans = {k: load_plan(store, d, k) for k in KINDS}
-    spot = _fetch_spot(client, min(SPOT_TIMEOUT, max(0.0, deadline - time.monotonic())), [p.code for p in cands])
-    fallback = {k: _rule_result(settings, *reversed(_ex_adjust(cands, plans[k], ctx, spot)), spot) for k in KINDS}
+    all_codes = sorted({p.code for kind_cands, _ in scans.values() for p in kind_cands})
+    spot = _fetch_spot(client, min(SPOT_TIMEOUT, max(0.0, deadline - time.monotonic())), all_codes)
+    fallback = {}
+    for kind, (kind_cands, kind_ctx) in scans.items():
+        adjusted, plan = _ex_adjust(kind_cands, plans[kind], kind_ctx, spot)
+        fallback[kind] = _rule_result(settings, plan, adjusted, spot)
     timeout = min(AUCTION_TIMEOUT, max(1.0, deadline - time.monotonic()))
     pool = cf.ThreadPoolExecutor(max_workers=len(KINDS), thread_name_prefix="premarket")
-    futures = {k: pool.submit(finalize, d, settings, store, llm, client, k, timeout, spot) for k in KINDS}
+    futures = {kind: pool.submit(finalize, d, settings, store, llm, client, kind, timeout, spot,
+                                 scans[kind][0], scans[kind][1]) for kind in KINDS}
     results: dict[str, tuple[list[Pick], bool, str]] = {}
     try:
         for kind, fut in futures.items():
@@ -582,4 +617,6 @@ def run_final(d: dt.date, settings: Settings, store: Store, llm: LLM, client: Ak
                 "ref_close": _ref_close(picks, ctx, spot)}  # 结算据此判断价位是否需要按除权换算
         store.save_recommendation(d, f"h:{kind}", picks, meta)
     picks, reviewed, view = results["active"]
+    log.info("shadow recommendation %s: %d picks; account=h:candidate; not pushed", d,
+             len(results["candidate"][0]))
     return notifier.send_markdown(format_recommendation(d, picks, reviewed, view))

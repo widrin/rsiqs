@@ -174,7 +174,7 @@ docs/plans/  设计文档与实施计划
 | `q:<现任策略>`（现任 `q:vol_exit_fixedhold_2611`） | 波动率出场（现任） | 纯量化影子账户，用于回答“LLM 层是否增值” |
 | `q:baseline_momo` | 量化基线动量 | 已退役的首任量化策略，历史净值保留 |
 | `h:active` | LLM现任 | 量化 + LLM 的实盘模拟账户，买入成交与盘中止损止盈提醒只推它 |
-| `h:candidate` | LLM候选 | 候选 playbook 的对照账户 |
+| `h:candidate` | LLM候选 | 独立的 gap_reversal_liquid_2612 影子策略（实验策略，尚未通过回测门槛；每日最多 1 只、5% 仓位上限），使用候选 playbook；不推送，只记录和结算 |
 | `h:news` | 消息面影子 | 新闻 → LLM 选股的前向测试账户，只记录净值、不推送 |
 | `bench:csi300` | 沪深300基准 | 沪深 300 基准 |
 
