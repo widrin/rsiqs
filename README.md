@@ -118,10 +118,13 @@ uv run python -m jobs.monitor          # 盘中监控（前台常驻，Ctrl+C �
 uv run python -m jobs.research         # 研究循环（耗时较长）
 uv run python -m jobs.doctor           # 系统体检（每日 07:30 由 RSIQS_doctor 触发，也可手动跑）
 uv run python -m jobs.report           # 绩效报告：每个账户一份 quantstats tearsheet（写 reports/）
+uv run python scripts/shadow_audit.py  # 影子盘前向审计：样本、收益、超额、回撤与换手（只读）
 ```
 
 `jobs.doctor` 会检查近期失败任务、锚定日缺失 K 线（自动增量回填）、指数缺口、数据源限流日志、
 研究空转、`engine/` 完整性，未修复的问题交给 LLM 出根因假设与修复建议后推送到企业微信。
+影子盘审计默认观察 `h:candidate`，有效推荐日和净值收益日均不足 20 天时，`doctor` 只发出样本不足提示，
+不会自动晋升策略或修改交易参数；也可用 `--json` 输出供后续周末复盘消费。
 
 ### 本地看板（只读，不参与日常调度）
 

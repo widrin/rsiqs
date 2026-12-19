@@ -22,12 +22,14 @@ from pydantic import BaseModel
 
 from jobs import common
 from notify.format import format_alert
+from scripts.shadow_audit import audit as audit_shadow
 
 LOOKBACK_DAYS = 3       # jobs 表失败回看天数
 RESEARCH_STALE_DAYS = 14  # research 每周六跑一次；超过 2 周没成功运行才提示
 REPAIR_START_DAYS = 60   # 修复回填的 start_default：只对完全没数据的代码生效，老股票走增量
 LOG_TAIL_BYTES = 512 * 1024
 MISSING_WARN_FRACTION = 0.02  # 锚定日缺 K 线占比低于此值只提示（退市/CDR 等个别无数据），超过算异常
+SHADOW_SAMPLE_MIN_DAYS = 20
 
 
 class Diagnosis(BaseModel):
@@ -197,6 +199,10 @@ def health_check(settings, store, client, cache, calendar, now: datetime) -> dic
     zero = non_positive_prices(cache)
     if zero:
         notes.append(zero)
+    shadow = audit_shadow(store, end=now.date(), min_recommendation_days=SHADOW_SAMPLE_MIN_DAYS,
+                          min_return_days=SHADOW_SAMPLE_MIN_DAYS)
+    if not shadow["sample_sufficient"]:
+        notes.append("影子盘样本不足：" + "；".join(shadow["warnings"]))
     return {"anchor": anchor, "issues": issues, "repaired": repaired, "notes": notes}
 
 
