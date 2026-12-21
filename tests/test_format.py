@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from engine.types import Pick
-from notify.format import format_alert, format_daily_report, format_recommendation
+from notify.format import format_alert, format_daily_report, format_recommendation, format_recommendation_bundle
 
 P = Pick(code="600000", name="浦发银行", score=1.23, entry_max=10.30,
          stop=9.31, target=11.00, hold_days=5, reason="20日涨幅12.0%")
@@ -25,6 +25,16 @@ def test_recommendation_unreviewed_and_empty():
     s = format_recommendation(date(2026, 10, 16), [], llm_reviewed=False)
     assert "未经 LLM 审核" in s
     assert "今日无推荐" in s
+
+
+def test_recommendation_bundle_includes_read_only_shadow_sections():
+    s = format_recommendation_bundle(date(2026, 10, 16), ([P], True, "主策略"),
+                                      [("h:candidate", [], True, "候选观点"),
+                                       ("h:news", [P], True, "新闻观点")])
+    assert "正式策略" in s and "影子盘" in s
+    assert "LLM候选" in s and "消息面影子" in s
+    assert "仅供观察和前向统计，不执行交易" in s
+    assert s.count("600000") == 2
 
 
 def test_daily_report():

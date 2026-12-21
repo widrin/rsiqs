@@ -46,6 +46,35 @@ def format_recommendation(d: date, picks: list[Pick], llm_reviewed: bool, market
     return "\n".join(lines)
 
 
+def format_recommendation_bundle(d: date, active: tuple[list[Pick], bool, str],
+                                shadows: list[tuple[str, list[Pick], bool, str]]) -> str:
+    """Format official and read-only shadow recommendations in one message."""
+    lines = [f"## RSIQS 盘前推荐 {d.isoformat()}"]
+
+    def add_section(title: str, picks: list[Pick], reviewed: bool, market_view: str,
+                    shadow: bool = False) -> None:
+        lines.append(f"### {title}")
+        if shadow:
+            lines.append("> 影子盘：仅供观察和前向统计，不执行交易")
+        if not reviewed:
+            lines.append('<font color="warning">未经 LLM 审核（已回退纯量化推荐）</font>')
+        if market_view:
+            lines.append(f"**市场观点**：{_one_line(market_view)}")
+        if not picks:
+            lines.append("今日无推荐")
+        for i, p in enumerate(picks, 1):
+            lines.append(f"**{i}. {p.code} {p.name}**  买入 ≤{p.entry_max:.2f} | 止损 {p.stop:.2f} | "
+                         f"止盈 {p.target:.2f} | 持有 {p.hold_days} 日")
+            if p.reason:
+                lines.append(f"> {_one_line(p.reason)}")
+
+    add_section("正式策略（推送）", *active)
+    for account, picks, reviewed, market_view in shadows:
+        add_section(account_label(account), picks, reviewed, market_view, shadow=True)
+    lines.append(DISCLAIMER)
+    return "\n".join(lines)
+
+
 def format_daily_report(d: date, rows: list[dict], review_summary: str,
                         holdings: list[dict] | None = None,
                         market: dict | None = None) -> str:

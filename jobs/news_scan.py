@@ -1,6 +1,6 @@
 """08:35 消息面影子扫描（仅交易日）。python -m jobs.news_scan
 
-新闻选股写入独立的影子账户 h:news：只记录净值和日志，不推送，也不影响 h:active / h:candidate 的盘前流程。
+新闻选股写入独立的影子账户 h:news：记录净值和日志，并由 09:25 盘前消息以只读影子盘展示，不影响 h:active / h:candidate 的盘前流程。
 前向跑满 20 个交易日后，用净值与 h:active、bench:csi300 对比再决定是否值得转正。"""
 from __future__ import annotations
 

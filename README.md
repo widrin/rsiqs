@@ -68,7 +68,7 @@ uv run pytest
 | 任务 | 触发 | 入口 | 作用 |
 |---|---|---|---|
 | RSIQS_premarket_scan | 工作日 08:30 | `jobs.premarket_scan` | 量化扫描 + 两路 LLM 深度分析，为每只候选写出竞价区间、最高买入价、止损、目标 |
-| RSIQS_news_scan | 工作日 08:35 | `jobs.news_scan` | 消息面影子通道：新闻 → LLM 选股 → 写入独立账户 `h:news`，只记录净值，不推送 |
+| RSIQS_news_scan | 工作日 08:35 | `jobs.news_scan` | 消息面影子通道：新闻 → LLM 选股 → 写入独立账户 `h:news`，09:25 以只读影子盘展示，不执行交易 |
 | RSIQS_premarket_final | 工作日 09:25 | `jobs.premarket_final` | 等竞价数据落定（09:25:15）后规则过滤 + 轻量确认，09:28 前推送；09:35 之后视为过时跳过 |
 | RSIQS_monitor | 工作日 09:30 起，每 2 分钟重复 5 小时 30 分 | `jobs.monitor` | 常驻，检查 `h:active` 持仓，触发止损/止盈/炸板即推送，15:00 退出 |
 | RSIQS_midday | 工作日 11:35 | `jobs.midday` | 午盘简报：h:active 持仓盘中状态 + 早盘候选回到买入区间的观察项；不改早盘推荐、不成交 |
@@ -177,8 +177,8 @@ docs/plans/  设计文档与实施计划
 | `q:<现任策略>`（现任 `q:vol_exit_fixedhold_2611`） | 波动率出场（现任） | 纯量化影子账户，用于回答“LLM 层是否增值” |
 | `q:baseline_momo` | 量化基线动量 | 已退役的首任量化策略，历史净值保留 |
 | `h:active` | LLM现任 | 量化 + LLM 的实盘模拟账户，买入成交与盘中止损止盈提醒只推它 |
-| `h:candidate` | LLM候选 | 独立的 gap_reversal_liquid_2612 影子策略（实验策略，尚未通过回测门槛；每日最多 1 只、5% 仓位上限），使用候选 playbook；不推送，只记录和结算 |
-| `h:news` | 消息面影子 | 新闻 → LLM 选股的前向测试账户，只记录净值、不推送 |
+| `h:candidate` | LLM候选 | 独立的 gap_reversal_liquid_2612 影子策略（实验策略，尚未通过回测门槛；每日最多 1 只、5% 仓位上限），使用候选 playbook；09:25 以只读影子盘展示，不执行交易 |
+| `h:news` | 消息面影子 | 新闻 → LLM 选股的前向测试账户，09:25 以只读影子盘展示，不执行交易 |
 | `bench:csi300` | 沪深300基准 | 沪深 300 基准 |
 
 ## 排障

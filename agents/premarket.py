@@ -26,7 +26,7 @@ from engine.rules import limit_pct, limit_prices
 from engine.store import Store
 from engine.types import Pick
 from jobs import common as _common
-from notify.format import format_recommendation
+from notify.format import format_recommendation_bundle
 from strategies.gap_reversal_liquid_2612 import STRATEGY as SHADOW_STRATEGY
 
 log = logging.getLogger(__name__)
@@ -617,6 +617,14 @@ def run_final(d: dt.date, settings: Settings, store: Store, llm: LLM, client: Ak
                 "ref_close": _ref_close(picks, ctx, spot)}  # 结算据此判断价位是否需要按除权换算
         store.save_recommendation(d, f"h:{kind}", picks, meta)
     picks, reviewed, view = results["active"]
-    log.info("shadow recommendation %s: %d picks; account=h:candidate; not pushed", d,
-             len(results["candidate"][0]))
-    return notifier.send_markdown(format_recommendation(d, picks, reviewed, view))
+    news_rec = store.load_recommendation(d, "h:news")
+    news_picks, news_meta = news_rec if news_rec else ([], {})
+    shadow_sections = [
+        ("h:candidate", results["candidate"][0], results["candidate"][1], results["candidate"][2]),
+        ("h:news", news_picks, True if not news_rec else bool(news_meta.get("llm_reviewed", True)),
+         news_meta.get("market_view", "")),
+    ]
+    log.info("shadow recommendation %s: candidate=%d, news=%d; pushed as read-only sections",
+             d, len(results["candidate"][0]), len(news_picks))
+    return notifier.send_markdown(format_recommendation_bundle(
+        d, (picks, reviewed, view), shadow_sections))

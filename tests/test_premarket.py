@@ -500,7 +500,7 @@ def test_run_final_fetches_spot_once_saves_both_and_pushes_only_active(store):
     assert cand_meta["llm_reviewed"] is True and cand_meta["market_view"] == "C观点"
     assert sorted(c["purpose"] for c in llm.calls) == ["auction:active", "auction:candidate"]
     assert all(c["timeout"] <= premarket.AUCTION_TIMEOUT for c in llm.calls)
-    assert notifier.sent == [format_recommendation(D, act, True, "A观点（竞价确认：A确认）")]
+    assert len(notifier.sent) == 1 and "正式策略" in notifier.sent[0] and "影子盘" in notifier.sent[0]
 
 
 def test_run_final_converts_prices_on_ex_date(store):
@@ -585,7 +585,7 @@ def test_run_final_slow_confirm_falls_back_to_prelim(store, monkeypatch):
     assert meta["llm_reviewed"] is True and meta["market_view"] == "C观点（竞价二次确认未完成，按盘前条件过滤）"
     act, act_meta = store.load_recommendation(D, "h:active")
     assert [p.code for p in act] == ["600001"] and act_meta["market_view"] == "A观点"
-    assert notifier.sent == [format_recommendation(D, act, True, "A观点")]
+    assert len(notifier.sent) == 1 and "正式策略" in notifier.sent[0] and "h:candidate" in notifier.sent[0]
 
 
 def test_run_final_without_candidates_raises():
@@ -593,3 +593,16 @@ def test_run_final_without_candidates_raises():
     with pytest.raises(RuntimeError):
         premarket.run_final(D, settings(), Store(":memory:"), FakeLLM({}), FakeAk(), notifier, CAL)
     assert notifier.sent == []
+
+
+def test_run_final_pushes_news_shadow_section(store):
+    save_plan(store, "active", plan(pp("600001")))
+    store.save_recommendation(D, "h:news", [qpick("600004")],
+                              {"llm_reviewed": True, "market_view": "news view"})
+    notifier = Recorder()
+    premarket.run_final(D, settings(), store, FakeLLM({"auction:active": check({})}),
+                        FakeAk(), notifier, CAL)
+    assert len(notifier.sent) == 1
+    assert "消息面影子" in notifier.sent[0]
+    assert "600004" in notifier.sent[0]
+    assert "仅供观察和前向统计，不执行交易" in notifier.sent[0]
