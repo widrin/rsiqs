@@ -21,6 +21,7 @@ from engine.store import Store
 log = logging.getLogger(__name__)
 
 ACCOUNT = "h:active"
+SHADOW_ACCOUNTS = ("h:candidate", "h:news")
 MAX_WATCH = 3          # 观察项最多列这么几只，按早盘量化评分降序
 COMMENT_TIMEOUT = 60.0
 
@@ -113,12 +114,13 @@ def watch(d: date, store: Store, rows: dict, held: set[str], recommended: set[st
 
 
 def recommendation_status(d: date, store: Store, rows: dict, held: set[str],
-                          cash: float = 0.0, total_capital: float | None = None) -> list[dict]:
+                          cash: float = 0.0, total_capital: float | None = None,
+                          account: str = ACCOUNT) -> list[dict]:
     """早盘推荐在开盘价上的执行判断（与 broker step 2 同口径，含现金约束），未成交的给出原因。
 
     午盘时点还没结算，持仓里没有的推荐码只能靠开盘价推断；除了常见的涨停/超买入上限/破止损，
     还有一关现金约束：broker 会算 qty=round_lot(min(budget, cash*0.999)/price)，qty<100 直接跳过。"""
-    loaded = store.load_recommendation(d, ACCOUNT)
+    loaded = store.load_recommendation(d, account)
     if loaded is None:
         return []
     out = []
@@ -206,9 +208,17 @@ def run_midday(d: date, store: Store, client, llm, notifier) -> None:
     from notify.format import format_midday_report
 
     acc = store.load_account(ACCOUNT)
-    held = set(acc.positions) if acc else set()
+    shadow_accounts = {name: store.load_account(name) for name in SHADOW_ACCOUNTS}
+    active_held = set(acc.positions) if acc else set()
+    held = set(active_held)
     loaded = store.load_recommendation(d, ACCOUNT)
     recommended = {p.code for p in loaded[0]} if loaded else set()
+    for shadow_account in SHADOW_ACCOUNTS:
+        shadow_acc = shadow_accounts[shadow_account]
+        held |= set(shadow_acc.positions) if shadow_acc else set()
+        shadow_rec = store.load_recommendation(d, shadow_account)
+        if shadow_rec:
+            recommended |= {p.code for p in shadow_rec[0]}
     cands = store.load_candidates(d)
     codes = held | recommended | ({p.code for p in cands[0]} if cands else set())
     spot = None
@@ -223,11 +233,20 @@ def run_midday(d: date, store: Store, client, llm, notifier) -> None:
             log.warning("个股报价获取失败: %r", e)
     rows = _spot_rows(spot)
     pos = positions(acc, rows, d)
-    status = recommendation_status(d, store, rows, held, cash=acc.cash if acc else 0.0)
+    status = recommendation_status(d, store, rows, active_held, cash=acc.cash if acc else 0.0)
     watch_items = watch(d, store, rows, held, recommended)
+    shadow_reports = []
+    for shadow_account in SHADOW_ACCOUNTS:
+        shadow_acc = shadow_accounts[shadow_account]
+        shadow_held = set(shadow_acc.positions) if shadow_acc else set()
+        shadow_status = recommendation_status(
+            d, store, rows, shadow_held, cash=shadow_acc.cash if shadow_acc else 0.0,
+            account=shadow_account)
+        shadow_reports.append((shadow_account, positions(shadow_acc, rows, d), shadow_status))
     market = market_agent.intraday(client, spot if spot is not None and not spot.empty else None)
     market_lines = market_agent.summary_lines(market)
     text = comment(llm, d, pos, status, watch_items, market_lines)
-    notifier.send_markdown(format_midday_report(d, ACCOUNT, pos, status, watch_items, market, text))
+    notifier.send_markdown(format_midday_report(
+        d, ACCOUNT, pos, status, watch_items, market, text, shadow_reports=shadow_reports))
     log.info("midday %s: %d positions, %d pending picks, %d watch",
              d, len(pos), sum(1 for s in status if s["pending"]), len(watch_items))

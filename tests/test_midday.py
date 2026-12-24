@@ -187,3 +187,15 @@ def test_midday_job_skips_stale_and_non_trading_days(env):
     assert env["notifier"].sent == []
     assert midday_job.main(now=at(date(2026, 11, 14), 11, 35)) is False  # 周六
     assert env["notifier"].sent == []
+
+
+def test_midday_report_includes_shadow_accounts():
+    store, notifier = make_store(), NullNotifier()
+    store.save_recommendation(D, "h:candidate", [Pick("600002", "测试02", 0.9, 10.5, 9.5, 12.0, 3)], {})
+    store.save_recommendation(D, "h:news", [Pick("600004", "测试04", 0.8, 20.5, 18.0, 24.0, 5)], {})
+    run_midday(D, store, Client(spot_df()), FakeLLM(), notifier)
+    text = notifier.sent[0]
+    assert "影子盘午盘复盘" in text
+    assert "LLM候选（h:candidate）" in text and "消息面影子（h:news）" in text
+    assert text.count("仅供观察和前向统计，不执行交易") == 2
+    assert "600002" in text and "600004" in text

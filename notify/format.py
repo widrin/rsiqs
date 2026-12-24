@@ -122,7 +122,8 @@ def format_daily_report(d: date, rows: list[dict], review_summary: str,
 
 
 def format_midday_report(d: date, account: str, positions: list[dict], status: list[dict],
-                         watch: list[dict], market: dict | None, comment: str) -> str:
+                         watch: list[dict], market: dict | None, comment: str,
+                         shadow_reports: list[tuple[str, list[dict], list[dict]]] | None = None) -> str:
     """午盘简报：持仓汇总 + 早盘候选观察。明确标注观察项不会成交，避免与早盘推荐混淆。"""
     lines = [f"## RSIQS 午盘简报 {d.isoformat()}"]
     market_lines = summary_lines(market)
@@ -166,6 +167,27 @@ def format_midday_report(d: date, account: str, positions: list[dict], status: l
     if watch:
         lines.append("> 撮合引擎只按开盘价成交，以上仅为盘中观察；今日未成交即视为放弃。")
     lines.append("**点评**：" + (_one_line(comment) or "（午盘点评不可用）"))
+    if shadow_reports is not None:
+        lines.append("### 影子盘午盘复盘")
+        for shadow_account, shadow_positions, shadow_status in shadow_reports:
+            lines.append(f"**{account_label(shadow_account)}**")
+            lines.append("> 影子盘：仅供观察和前向统计，不执行交易")
+            if not shadow_positions:
+                lines.append("- 持仓：空仓")
+            else:
+                for position in shadow_positions:
+                    price = position["price"]
+                    if price is None:
+                        lines.append(f"- 持仓 {position['code']} {position['name']} {position['qty']} 股：现价缺失")
+                    else:
+                        lines.append(f"- 持仓 {position['code']} {position['name']} {position['qty']} 股：现价 {price:.2f}，"
+                                     f"浮动 {position['pnl']:+,.0f} 元（{position['pnl_ret']:+.2%}）")
+            if not shadow_status:
+                lines.append("- 早盘推荐：今日无推荐或无未持仓推荐")
+            else:
+                for item in shadow_status:
+                    state = "待结算成交" if item["pending"] else "不成交"
+                    lines.append(f"- 早盘推荐 {item['code']} {item['name']}：{state}，{item['why']}")
     lines.append(DISCLAIMER)
     return "\n".join(lines)
 
