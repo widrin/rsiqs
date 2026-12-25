@@ -138,6 +138,16 @@ uv run streamlit run jobs/dashboard.py      # 浏览器打开 http://localhost:8
 `jobs.report` 生成的是完整版 tearsheet（月度热力、回撤区间、滚动夏普、Sortino/Calmar、相对沪深300 的对比），
 按账户输出到 `reports/tearsheet_<账户>.html`，收益日不足 20 天的账户跳过（样本太短的年化没有意义）。
 
+### 浏览器后台（只读 API）
+
+```powershell
+uv run uvicorn backend.app:app --host 127.0.0.1 --port 8000
+```
+
+浏览器打开 `http://127.0.0.1:8000`；接口文档在 `http://127.0.0.1:8000/docs`。
+后台基于 FastAPI，直接以 SQLite `mode=ro` 读取现有数据，提供账户表现、净值、持仓、推荐、策略试验、影子盘审计和任务健康状态，
+没有下单、改策略或写库接口。Streamlit 看板仍可继续使用，作为兼容的本地分析入口。
+
 周六研究任务还会读取 docs/system_optimization_memory.md，复用 ARK_API_KEY、LLM_BASE_URL 和 ARK_MODEL，
 分析任务状态、策略试验与日志尾部，生成一次小补丁。补丁通过全量测试和完整性校验后自动 commit，
 推送失败不会撤销本地 commit，提交 ID 和推送结果会写入日志。
@@ -146,6 +156,7 @@ uv run streamlit run jobs/dashboard.py      # 浏览器打开 http://localhost:8
 
 ```
 agents/      LLM 调用与提示词编排（盘前、复盘、研究、体检）
+backend/     FastAPI 只读后台 API 与浏览器首页
 data/        akshare 客户端与本地 K 线缓存
 engine/      锁定区：撮合、账本、日历、指标、回测、评估器、完整性校验
 strategies/  量化策略（现任 + 候选）

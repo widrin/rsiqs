@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RSIQS Backend</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+    body { margin: 0; background: #f4f6f8; color: #18212b; }
+    main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+    h1 { margin: 0 0 6px; } h2 { margin-top: 28px; }
+    .muted { color: #657384; } .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); gap: 12px; }
+    .card { background: #fff; border: 1px solid #dfe5eb; border-radius: 10px; padding: 16px; box-shadow: 0 1px 2px #0000000d; }
+    .value { font-size: 24px; font-weight: 700; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; } th, td { text-align: left; padding: 10px; border-bottom: 1px solid #e8edf2; }
+    .status-ok { color: #087f5b; } .status-warn { color: #b45309; }
+    code { background: #eef2f6; padding: 2px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>RSIQS 后台</h1>
+  <div id="health" class="muted">正在加载…</div>
+  <h2>账户表现</h2><div id="accounts" class="grid"></div>
+  <h2>影子盘审计</h2><div id="audit" class="card">正在加载…</div>
+  <h2>最近推荐</h2><div id="recommendations"></div>
+</main>
+<script>
+const fmtPct = x => x == null ? '-' : `${(x * 100).toFixed(2)}%`;
+const fmt = x => x == null ? '-' : Number(x).toLocaleString('zh-CN', {maximumFractionDigits: 2});
+async function get(path) { const r = await fetch(path); if (!r.ok) throw new Error(await r.text()); return r.json(); }
+async function load() {
+  try {
+    const [health, accounts, audit, recs] = await Promise.all([
+      get('/api/health'), get('/api/accounts'), get('/api/shadow/audit'), get('/api/recommendations?limit=12')
+    ]);
+    document.querySelector('#health').innerHTML = `<span class="status-ok">● ${health.status}</span> · 只读 · 数据截止 ${health.latest_nav_date || '-'}`;
+    document.querySelector('#accounts').innerHTML = accounts.map(a => `<div class="card"><div>${a.label}</div><div class="value">${fmtPct(a.total_return)}</div><div class="muted">超额 ${fmtPct(a.annualized_excess)} · 回撤 ${fmtPct(a.max_drawdown)} · ${a.return_days} 个收益日</div></div>`).join('');
+    document.querySelector('#audit').innerHTML = `<b>${audit.account}</b>：有效推荐 ${audit.recommendations.effective_recommendation_days} 天，收益 ${fmtPct(audit.metrics.total_return)}，超额年化 ${fmtPct(audit.metrics.excess_ann)}，最大回撤 ${fmtPct(audit.metrics.max_dd)}；样本充足：${audit.sample_sufficient ? '是' : '否'}<br>${(audit.warnings || []).join('；')}`;
+    document.querySelector('#recommendations').innerHTML = `<table><thead><tr><th>日期</th><th>账户</th><th>标的</th></tr></thead><tbody>${recs.map(r => `<tr><td>${r.date}</td><td>${r.label}</td><td>${r.picks.map(p => `${p.code} ${p.name}`).join('、') || '无推荐'}</td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { document.querySelector('#health').innerHTML = `<span class="status-warn">加载失败：${e}</span>`; }
+}
+load();
+</script>
+</body>
+</html>
