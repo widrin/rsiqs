@@ -209,7 +209,8 @@ def context():
     db_path.parent.mkdir(parents=True, exist_ok=True)
     store = Store(db_path)
     client = AkClient(min_interval=EM_MIN_INTERVAL,
-                      ban_path=db_path.parent / "em_cooldown.json")
+                      ban_path=db_path.parent / "em_cooldown.json",
+                      stock_api_url=settings.stock_api_url or None)
     cache = BarCache(db_path, client)
     notifier = (WeCom(settings.wecom_webhook_url, log_dir=settings.root / "logs")
                 if settings.wecom_webhook_url else NullNotifier())

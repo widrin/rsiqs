@@ -1,0 +1,7 @@
+﻿{
+  "name": "rsiqs-stock-api-sidecar",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "stock-api": "2.7.5" }
+}

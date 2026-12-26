@@ -15,6 +15,8 @@ import akshare as ak
 import pandas as pd
 import requests
 
+from data.stock_api_client import StockApiClient, StockApiError
+
 log = logging.getLogger(__name__)
 
 DAILY_COLS = {"日期": "date", "开盘": "open", "最高": "high", "最低": "low",
@@ -183,12 +185,14 @@ class AkClient:
     akshare 多数接口不设超时，连接卡住时重试和告警都不会触发，任务会一直挂住。"""
 
     def __init__(self, attempts: int = 3, wait: float = 2.0, min_interval: float = 0.0,
-                 jitter: float = EM_JITTER, ban_path: Path | str | None = None):
+                 jitter: float = EM_JITTER, ban_path: Path | str | None = None,
+                 stock_api_url: str | None = None):
         self.attempts = attempts
         self.wait = wait
         self.min_interval = min_interval
         self.jitter = jitter
         self.ban_path = Path(ban_path) if ban_path is not None else None
+        self.stock_api = StockApiClient(stock_api_url) if stock_api_url else None
         self.notifier = None  # 冷却期超过 1 天时用它推送告警；由 common.context 注入，不注入就不推送
         self._em_last = 0.0
         self._em_fail_streak = 0
@@ -386,6 +390,14 @@ class AkClient:
         东财限流 + 新浪未更新，settle_data 重试 5 次全失败的根因）。三边都取，用 max(date) 选更新更全的那份。
         """
         candidates: list[tuple[pd.Timestamp, pd.DataFrame]] = []
+        if self.stock_api is not None:
+            try:
+                sidecar = self.stock_api.kline(symbol, adjust="none")
+                if not sidecar.empty:
+                    candidates.append((pd.Timestamp(sidecar["date"].max()), sidecar))
+                    log.info("index daily from stock-api: %s", symbol)
+            except StockApiError as e:
+                log.warning("stock-api index daily failed (%s): %s", symbol, e)
         try:
             sina_df = self._call(ak.stock_zh_index_daily, symbol=symbol)
             candidates.append((pd.to_datetime(sina_df["date"]).max(), sina_df))

@@ -148,6 +148,17 @@ uv run uvicorn backend.app:app --host 127.0.0.1 --port 8000
 后台基于 FastAPI，直接以 SQLite `mode=ro` 读取现有数据，提供账户表现、净值、持仓、推荐、策略试验、影子盘审计和任务健康状态，
 没有下单、改策略或写库接口。Streamlit 看板仍可继续使用，作为兼容的本地分析入口。
 
+### stock-api 行情 sidecar（可选）
+
+项目已接入 `zhangxiangliang/stock-api` 的 Node sidecar，当前只用于指数日线和数据源诊断；竞价快照、成交额、新闻、分红等仍走现有链路。
+
+```powershell
+npm install --prefix sidecar
+npm start --prefix sidecar
+```
+
+如需启用，在 `.env` 设置 `STOCK_API_URL=http://127.0.0.1:8765`；未设置时系统行为与之前完全一致。sidecar 自带 60 秒内存缓存，Python 层遇到 sidecar 失败会继续使用新浪/东财/腾讯原有备用链路。
+
 周六研究任务还会读取 docs/system_optimization_memory.md，复用 ARK_API_KEY、LLM_BASE_URL 和 ARK_MODEL，
 分析任务状态、策略试验与日志尾部，生成一次小补丁。补丁通过全量测试和完整性校验后自动 commit，
 推送失败不会撤销本地 commit，提交 ID 和推送结果会写入日志。

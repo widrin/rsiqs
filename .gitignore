@@ -11,3 +11,6 @@ reports/
 data/cache/
 data/em_cooldown.json
 .worktrees/
+
+sidecar/node_modules/
+.tmp-stock-api/

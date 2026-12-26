@@ -16,6 +16,7 @@ class Settings:
     db_path: str = "data/rsiqs.sqlite"
     ark_model: str = "doubao-seed-2-1-lite-260915"  # 模型 ID 或推理接入点 ep-xxx
     llm_base_url: str = ""  # OpenAI 兼容 base_url，必填（__post_init__ 校验非空，不回退默认服务商）
+    stock_api_url: str = ""  # 可选 stock-api sidecar 地址，例如 http://127.0.0.1:8765
     capital: float = 500_000.0
     max_picks: int = 5
     root: Path = field(default=ROOT)
@@ -59,6 +60,7 @@ def get_settings(env_file: Path | None = None) -> Settings:
         db_path=env("DB_PATH", "data/rsiqs.sqlite"),
         ark_model=env("ARK_MODEL", "doubao-seed-2-1-lite-260915"),
         llm_base_url=env("LLM_BASE_URL", ""),
+        stock_api_url=env("STOCK_API_URL", ""),
         capital=_num(env, "CAPITAL", "500000", float),
         max_picks=_num(env, "MAX_PICKS", "5", int),
         root=ROOT,
